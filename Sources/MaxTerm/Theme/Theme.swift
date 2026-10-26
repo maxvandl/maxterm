@@ -210,6 +210,16 @@ final class ThemeManager: ObservableObject {
         if fontSize == 0 { fontSize = current.fontSize }
     }
 
+    /// Picks up themes, fonts and settings written by an import.
+    func reload() {
+        Settings.shared.reload()
+        ThemeLoader.registerFonts()
+        themes = ThemeLoader.loadAll()
+        if let saved = Settings.shared.string(.theme), let t = themes.first(where: { $0.name == saved }) { current = t }
+        if let v = Settings.shared.double(.fontSize), v > 0 { fontSize = v }
+        if let v = Settings.shared.bool(.highlightOutput) { highlightOutput = v }
+    }
+
     func terminalFont() -> NSFont {
         for family in current.fontFamilies {
             if let f = NSFontManager.shared.font(withFamily: family, traits: [], weight: 5, size: fontSize) { return f }

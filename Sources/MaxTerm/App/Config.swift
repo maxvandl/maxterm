@@ -41,11 +41,16 @@ final class Settings {
         case theme, fontSize, highlightOutput, recentAddresses
     }
 
-    private var values: [String: Any]
+    private var values: [String: Any] = [:]
     private let file: URL
 
     init(file: URL = AppPaths.settings) {
         self.file = file
+        reload()
+    }
+
+    /// Re-reads the file (after an import from the command line, for example).
+    func reload() {
         if let data = try? Data(contentsOf: file),
            let dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
             values = dict
@@ -61,6 +66,24 @@ final class Settings {
 
     func set(_ key: Key, _ value: Any?) {
         values[key.rawValue] = value
+        save()
+    }
+
+    var snapshot: SettingsSnapshot {
+        SettingsSnapshot(theme: string(.theme), fontSize: double(.fontSize), highlightOutput: bool(.highlightOutput),
+                         recentAddresses: values[Key.recentAddresses.rawValue] as? [String])
+    }
+
+    /// Takes the values present in an imported snapshot; merging keeps the current recent addresses first.
+    func apply(_ s: SettingsSnapshot, merge: Bool) {
+        if let v = s.theme { values[Key.theme.rawValue] = v }
+        if let v = s.fontSize, v > 0 { values[Key.fontSize.rawValue] = v }
+        if let v = s.highlightOutput { values[Key.highlightOutput.rawValue] = v }
+        if let v = s.recentAddresses {
+            var seen = Set<String>()
+            let all = (merge ? strings(.recentAddresses) : []) + v
+            values[Key.recentAddresses.rawValue] = all.filter { seen.insert($0).inserted }
+        }
         save()
     }
 

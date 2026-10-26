@@ -18,6 +18,7 @@ A native macOS terminal and SSH client written in Swift (SwiftUI + AppKit) on to
 - Menu bar, toolbar with address bar, status bar, focus mode and lock screen
 - Themes and fonts loaded from `~/.maxterm`
 - MCP server (`MaxTerm mcp`) for managing and opening sessions from AI assistants
+- Import and export of the whole configuration (settings, sessions, groups, themes, fonts) as one file
 
 ## Install
 
@@ -144,6 +145,31 @@ with mode 0700 and its files with 0600.
 | `groups.json` | session groups that have no sessions yet |
 | `themes/<name>/` | extra themes (see below) |
 | `fonts/` | `.ttf`, `.otf` or `.ttc` files registered for the app, so themes can use them |
+| `backups/` | copies made before each configuration import |
+
+### Import and export
+
+**Session → Export Configuration...** saves settings, sessions, groups and the files in `themes/` and `fonts/` to one
+JSON file (mode 0600). It holds host names, users and key paths, but no passwords and no keys.
+
+**Session → Import Configuration...** reads such a file and asks how to apply it:
+
+- **Merge** adds its sessions and updates sessions with the same id, or the same name in the same group;
+- **Replace** makes its sessions and groups the only ones.
+
+Settings in the file replace the current ones; theme and font files are added or overwritten, never deleted.
+Before anything changes, the current `settings.json`, `sessions.json`, `groups.json` and every overwritten file are
+copied to `~/.maxterm/backups/<date>-<time>-<id>/`. Sessions with hosts or users that look like ssh options are
+skipped, and files outside `themes/` and `fonts/` make the whole import fail.
+
+From the command line (a running MaxTerm picks up sessions at once and settings and themes after a restart):
+
+```sh
+MaxTerm=/Applications/MaxTerm.app/Contents/MacOS/MaxTerm
+$MaxTerm export-config ~/maxterm-config.json         # or "-" for stdout
+$MaxTerm import-config ~/maxterm-config.json         # merge
+$MaxTerm import-config ~/maxterm-config.json --replace
+```
 
 ### Themes
 
@@ -185,7 +211,7 @@ Colors are `#RRGGBB`, `#AARRGGBB` or a basic color name.
 
 ```
 Sources/MaxTerm/
-  App/        app entry point, menu actions, configuration (~/.maxterm)
+  App/        app entry point, menu actions, configuration (~/.maxterm) and its import/export
   Sessions/   session model and store, saved sessions and groups, ~/.ssh/config
   Terminal/   pty terminal view, output highlighter, find
   Files/      file listing, SCP tab, transfer progress

@@ -38,6 +38,9 @@ struct MaxTermApp: App {
                 Button("Disconnect Session") { store.disconnectCurrent() }.keyboardShortcut("d", modifiers: [.command, .shift])
                 Button("Reconnect Session") { store.reconnectCurrent() }.keyboardShortcut("r", modifiers: [.command, .shift])
                 Divider()
+                Button("Import Configuration...") { store.importConfiguration() }
+                Button("Export Configuration...") { store.exportConfiguration() }
+                Divider()
                 Button("Close View") { if let s = store.current { store.close(s) } }.keyboardShortcut("w", modifiers: .command)
             }
             CommandGroup(after: .pasteboard) {

@@ -37,6 +37,60 @@ extension SessionStore {
         if panel.runModal() == .OK, let url = panel.url { try? text.write(to: url, atomically: true, encoding: .utf8) }
     }
 
+    // MARK: Configuration import / export
+
+    func exportConfiguration() {
+        guard !locked else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "MaxTerm-config-\(DateFormatter.backupStamp.string(from: Date()).prefix(8)).json"
+        panel.allowedContentTypes = [.json]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try AppPaths.writePrivate(ConfigTransfer.export(library: library), to: url)
+        } catch {
+            alert("Export failed", error.localizedDescription)
+        }
+    }
+
+    func importConfiguration() {
+        guard !locked else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let bundle = try ConfigTransfer.decode(Data(contentsOf: url))
+            let ask = NSAlert()
+            ask.messageText = "Import \(bundle.sessions.count) sessions, \(bundle.groups.count) empty groups and \(bundle.files.count) theme and font files?"
+            ask.informativeText = """
+            Merge adds the sessions and updates ones with the same name in the same group. \
+            Replace makes them your only sessions. The current configuration is copied to \
+            \(AppPaths.home.appendingPathComponent("backups").path) first.
+            """
+            ask.addButton(withTitle: "Merge")
+            ask.addButton(withTitle: "Replace")
+            ask.addButton(withTitle: "Cancel")
+            let mode: ConfigTransfer.Mode
+            switch ask.runModal() {
+            case .alertFirstButtonReturn: mode = .merge
+            case .alertSecondButtonReturn: mode = .replace
+            default: return
+            }
+            let summary = try ConfigTransfer.apply(bundle, mode: mode, library: library)
+            ThemeManager.shared.reload()
+            alert("Configuration imported", summary.text)
+        } catch {
+            alert("Import failed", error.localizedDescription)
+        }
+    }
+
+    private func alert(_ title: String, _ text: String) {
+        let a = NSAlert()
+        a.messageText = title
+        a.informativeText = text
+        a.runModal()
+    }
+
     func searchOnline(_ template: String) {
         guard let q = view?.getSelection(), !q.isEmpty,
               let enc = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
@@ -135,6 +189,9 @@ extension SessionStore {
                 .sub("Open Recent", self.openRecentItems),
                 .sep,
                 .item("Save Selection As...", enabled: has, self.saveSelectionAs),
+                .sep,
+                .item("Import Configuration...", "", self.importConfiguration),
+                .item("Export Configuration...", "", self.exportConfiguration),
                 .sep,
                 .item("Close View", "⌘W", enabled: has) { if let s = self.current { self.close(s) } },
                 .item("Close All Views", enabled: has, self.closeAll),

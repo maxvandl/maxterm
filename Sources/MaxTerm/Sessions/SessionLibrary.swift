@@ -165,6 +165,46 @@ final class SessionLibrary: ObservableObject {
 
     func remove(_ s: SavedSession) { items.removeAll { $0.id == s.id }; save() }
 
+    /// Adds imported sessions and groups. Merging updates sessions with the same id (or the same group and name)
+    /// and keeps the rest; replacing makes the imported sessions and groups the whole library.
+    func importSessions(_ sessions: [SavedSession], groups: [String], replace: Bool)
+        -> (added: Int, updated: Int, removed: Int, groups: Int) {
+        reload()
+        var seen = Set<UUID>()
+        let incoming = sessions.filter { seen.insert($0.id).inserted }
+        let ids = Set(incoming.map(\.id))
+        var added = 0, updated = 0, removed = 0
+        if replace {
+            removed = items.filter { !ids.contains($0.id) }.count
+            updated = items.count - removed
+            added = incoming.count - updated
+            items = incoming
+            emptyGroups = []
+        } else {
+            // A name match only pairs with a session that existed before the import, and only once, so sessions
+            // that share a name in one group (in the file or here) never collapse into one.
+            let existing = items.count
+            var matched = Set<Int>()
+            for s in incoming {
+                if let i = items.firstIndex(where: { $0.id == s.id })
+                    ?? items.indices.prefix(existing).first(where: { !matched.contains($0) && items[$0].group == s.group
+                                                                     && items[$0].name == s.name && !ids.contains(items[$0].id) }) {
+                    matched.insert(i)
+                    items[i] = SavedSession(id: items[i].id, name: s.name, group: s.group, target: s.target)
+                    updated += 1
+                } else {
+                    items.append(s)
+                    added += 1
+                }
+            }
+        }
+        let newGroups = Set(groups).filter { !emptyGroups.contains($0) && !hasSessions(in: $0) }
+        emptyGroups = (emptyGroups + newGroups).filter { !hasSessions(in: $0) }.sorted()
+        save()
+        saveGroups()
+        return (added, updated, removed, newGroups.count)
+    }
+
     private func save() {
         let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         if let data = try? enc.encode(items) { try? AppPaths.writePrivate(data, to: file) }
