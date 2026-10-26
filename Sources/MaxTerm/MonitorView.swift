@@ -155,14 +155,15 @@ struct MonitorView: View {
     var body: some View {
         GeometryReader { geo in
             VStack(spacing: 10) {
-                cpuPanel.frame(height: max(170, geo.size.height * 0.36))
+                HStack(spacing: 10) {
+                    cpuPanel
+                    memPanel
+                }
+                .frame(height: max(170, geo.size.height * 0.36))
                 HStack(spacing: 10) {
                     VStack(spacing: 10) {
-                        HStack(spacing: 10) {
-                            memPanel
-                            diskPanel
-                        }
-                        netPanel.frame(height: max(150, geo.size.height * 0.26))
+                        diskPanel
+                        netPanel.frame(height: max(150, geo.size.height * 0.30))
                     }
                     .frame(width: max(420, geo.size.width * 0.45))
                     procPanel
@@ -189,7 +190,7 @@ struct MonitorView: View {
                     }
                     .font(Btop.font(11))
                 }
-                coreBox.frame(width: 330)
+                coreBox.frame(width: coreBoxWidth)
             }
         }
     }
@@ -198,8 +199,9 @@ struct MonitorView: View {
         switch model.state {
         case .connecting: Text("connecting to \(model.target.destination)…").foregroundStyle(Btop.dim)
         case .live:
-            let host = model.info.hostname.isEmpty ? model.target.destination : model.info.hostname
-            Text(host == name ? name : "\(name) · \(host)").foregroundStyle(Btop.dim)
+            // The tab already carries the session name; show the host (and the address when it differs).
+            let host = model.info.hostname.isEmpty ? model.target.host : model.info.hostname
+            Text(host == model.target.host ? host : "\(host) · \(model.target.host)").foregroundStyle(Btop.dim)
         case .stopped(let why):
             HStack(spacing: 8) {
                 Text(why).foregroundStyle(Btop.upload).lineLimit(1)
@@ -207,6 +209,9 @@ struct MonitorView: View {
             }
         }
     }
+
+    /// Two core columns; labels from C10 up need a little more room.
+    private var coreBoxWidth: CGFloat { model.cores.count > 10 ? 300 : 240 }
 
     private var coreBox: some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -254,42 +259,55 @@ struct MonitorView: View {
     // MARK: mem
 
     private var memPanel: some View {
-        BtopPanel(number: 2, title: "mem") {
-            let total = model.mem["MemTotal"] ?? 0
-            let avail = model.mem["MemAvailable"] ?? 0
-            let cached = (model.mem["Cached"] ?? 0) + (model.mem["Buffers"] ?? 0)
-            let free = model.mem["MemFree"] ?? 0
-            VStack(alignment: .leading, spacing: 3) {
-                row("Total:", Units.bytes(Double(total) * 1024), nil)
-                memRow("Used:", total - min(avail, total), total, "used")
-                memRow("Available:", avail, total, "available")
-                memRow("Cached:", cached, total, "cached")
-                memRow("Free:", free, total, "free")
-                if let st = model.mem["SwapTotal"], st > 0 {
-                    let used = st - min(model.mem["SwapFree"] ?? 0, st)
-                    row("Swap:", Units.bytes(Double(used) * 1024) + " / " + Units.bytes(Double(st) * 1024), nil)
-                    BarMeter(value: Double(used) / Double(st))
+        let total = model.mem["MemTotal"] ?? 0
+        let used = (model.memHistory["used"] ?? []).last ?? 0
+        return BtopPanel(number: 2, title: "mem", trailing: total > 0 ? Units.bytes(Double(total) * 1024) : nil) {
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    DotGraph(values: model.memHistory["used"] ?? [], fixedColor: Btop.memory)
+                    HStack {
+                        Text("used \(Int((used * 100).rounded()))%").foregroundStyle(Btop.dim)
+                        Spacer()
+                    }
+                    .font(Btop.font(11))
                 }
-                Spacer(minLength: 0)
+                memBox.frame(width: 250)
             }
-            .font(Btop.font(11))
         }
     }
 
-    private func row(_ label: String, _ value: String, _ pct: String?) -> some View {
-        HStack {
-            Text(label).foregroundStyle(Btop.text)
-            if let pct { Text(pct).foregroundStyle(Btop.dim) }
-            Spacer()
-            Text(value).foregroundStyle(Btop.text)
+    private var memBox: some View {
+        let total = model.mem["MemTotal"] ?? 0
+        let avail = model.mem["MemAvailable"] ?? 0
+        let cached = (model.mem["Cached"] ?? 0) + (model.mem["Buffers"] ?? 0)
+        let free = model.mem["MemFree"] ?? 0
+        return VStack(alignment: .leading, spacing: 4) {
+            memValue("Total:", total, total, meter: false)
+            memValue("Used:", total - min(avail, total), total)
+            memValue("Available:", avail, total)
+            memValue("Cached:", cached, total)
+            memValue("Free:", free, total)
+            if let st = model.mem["SwapTotal"], st > 0 {
+                let swapUsed = st - min(model.mem["SwapFree"] ?? 0, st)
+                memValue("Swap:", swapUsed, st)
+            }
+            Spacer(minLength: 0)
         }
+        .font(Btop.font(11))
+        .padding(6)
+        .overlay(RoundedRectangle(cornerRadius: 4).stroke(Btop.border, lineWidth: 1))
     }
 
-    private func memRow(_ label: String, _ kb: UInt64, _ total: UInt64, _ key: String) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            row(label, Units.bytes(Double(kb) * 1024),
-                total > 0 ? "\(Int((Double(kb) / Double(total) * 100).rounded()))%" : nil)
-            DotGraph(values: model.memHistory[key] ?? [], fixedColor: Btop.memory, step: 3).frame(height: 22)
+    private func memValue(_ label: String, _ kb: UInt64, _ total: UInt64, meter: Bool = true) -> some View {
+        let fraction = total > 0 ? Double(kb) / Double(total) : 0
+        return VStack(alignment: .leading, spacing: 1) {
+            HStack {
+                Text(label).foregroundStyle(Btop.text)
+                if meter { Text("\(Int((fraction * 100).rounded()))%").foregroundStyle(Btop.dim) }
+                Spacer()
+                Text(Units.bytes(Double(kb) * 1024)).foregroundStyle(Btop.text)
+            }
+            if meter { DotMeter(value: fraction, color: Btop.memory) }
         }
     }
 
