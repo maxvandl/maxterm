@@ -1,0 +1,12 @@
+# SwiftPM / Xcode build output (also holds plugin caches with environment snapshots — never commit)
+.build/
+.swiftpm/
+DerivedData/
+*.xcodeproj/
+xcuserdata/
+
+# App bundle produced by scripts/bundle.sh
+dist/
+
+# macOS
+.DS_Store

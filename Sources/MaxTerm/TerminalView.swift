@@ -1,0 +1,81 @@
+import SwiftUI
+import SwiftTerm
+
+struct SessionTerminalView: NSViewRepresentable {
+    let session: Session
+    var onExit: () -> Void
+    @ObservedObject private var tm = ThemeManager.shared
+
+    func makeCoordinator() -> Coordinator { Coordinator(session: session, onExit: onExit) }
+
+    func makeNSView(context: Context) -> WindTerminalView {
+        let view = WindTerminalView(frame: .zero)
+        view.processDelegate = context.coordinator
+        view.caretColor = NSColor.systemOrange
+        session.terminalView = view
+        apply(to: view, coordinator: context.coordinator)
+        let cmd = session.command
+        view.startProcess(executable: cmd.path, args: cmd.args, environment: session.environment,
+                          currentDirectory: session.isLocal ? NSHomeDirectory() : nil)
+        return view
+    }
+
+    func updateNSView(_ nsView: WindTerminalView, context: Context) {
+        apply(to: nsView, coordinator: context.coordinator)
+    }
+
+    private func apply(to view: WindTerminalView, coordinator: Coordinator) {
+        let key = "\(tm.current.name)|\(tm.fontSize)|\(tm.highlightOutput)"
+        guard coordinator.appliedKey != key else { return }
+        coordinator.appliedKey = key
+        let t = tm.current
+        view.nativeBackgroundColor = t.background
+        view.nativeForegroundColor = t.foreground
+        view.installColors(t.ansi.map { c in
+            let s = c.usingColorSpace(.sRGB) ?? c
+            return SwiftTerm.Color(red: UInt16(s.redComponent * 65535), green: UInt16(s.greenComponent * 65535),
+                                   blue: UInt16(s.blueComponent * 65535))
+        })
+        view.font = tm.terminalFont()
+        view.highlighter.enabled = tm.highlightOutput
+        view.highlighter.color = { [t] in t.color(forScope: $0) }
+    }
+
+    @MainActor final class Coordinator: NSObject, WindTerminalViewDelegate {
+        let session: Session
+        let onExit: () -> Void
+        var appliedKey = ""
+        init(session: Session, onExit: @escaping () -> Void) {
+            self.session = session
+            self.onExit = onExit
+        }
+
+        func sizeChanged(source: WindTerminalView, newCols: Int, newRows: Int) {
+            session.size = (newRows, newCols)
+        }
+        func setTerminalTitle(source: WindTerminalView, title: String) {
+            if !title.isEmpty { session.title = title }
+        }
+        func hostCurrentDirectoryUpdate(source: WindTerminalView, directory: String?) {
+            session.cwd = directory.flatMap { URL(string: $0)?.path } ?? directory
+        }
+        func processTerminated(source: WindTerminalView, exitCode: Int32?) {
+            // A finished local shell closes its tab; a dropped SSH connection stays for reconnect.
+            if session.isLocal { onExit() } else { session.connected = false }
+        }
+    }
+}
+
+/// Observes the session so a reconnect (generation bump) rebuilds the terminal.
+struct TerminalHost: View {
+    @ObservedObject var session: Session
+    var active = true
+    var onExit: () -> Void
+    var body: some View {
+        if case .scp(let target) = session.kind {
+            ScpView(request: ScpRequest(name: session.title, target: target), isVisibleTab: active)
+        } else {
+            SessionTerminalView(session: session, onExit: onExit).id(session.generation)
+        }
+    }
+}
