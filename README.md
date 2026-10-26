@@ -9,7 +9,7 @@ WindTerm's themes, fonts and saved sessions. MaxTerm is an independent project a
 - Tabs for local zsh shells, SSH sessions and SCP file transfers
 - Session tree with nested groups (`prod>web`), status dots for connected sessions, and an **Active** pane listing open tabs
 - One-time import of WindTerm SSH bookmarks (`~/.wind/profiles/*/terminal/user.sessions`); saved WindTerm passwords are never imported
-- `~/.ssh/config` hosts in the session tree
+- `~/.ssh/config` host aliases work in the address bar and in Open Recent
 - Find in terminal output (⌃F / ⌘F): match case, whole word, regex, "N of M" counter
 - Output syntax highlighting modeled on WindTerm's macOS lexer (errors, IPs, dates, numbers, permissions, …)
 - Two-panel SCP tab (local ↔ remote) with transfer progress, new folder and delete
@@ -28,7 +28,8 @@ WindTerm's themes, fonts and saved sessions. MaxTerm is an independent project a
 ```sh
 swift build
 swift run MaxTerm            # run from the build directory
-scripts/bundle.sh            # build dist/MaxTerm.app (release, icon, ad-hoc signature)
+scripts/bundle.sh            # build dist/MaxTerm.app (release, icon, ad-hoc signature, hardened runtime)
+scripts/dmg.sh               # build dist/MaxTerm.app and pack it into dist/MaxTerm.dmg
 open dist/MaxTerm.app
 ```
 
@@ -41,6 +42,16 @@ WINDTERM_HOME=/Applications/WindTerm.app/Contents/MacOS swift test
 ```
 
 Tests use a temporary configuration directory and never touch `~/.maxterm`.
+
+## Security notes
+
+- Programs in the terminal may set the clipboard (OSC 52, up to 1 MB) but can never read it.
+- Links in output open only for `http`, `https` and `mailto`.
+- Remote hosts cannot rename SSH tabs; only local shells set their tab title.
+- Host and user names that look like options are rejected, and ssh/scp always get `--` before operands.
+- Lock Screen (⌥⌘L) blocks keyboard input and menu actions until macOS authentication; it requires a login password or Touch ID.
+- `~/.maxterm` is created with mode 0700 and its files with 0600.
+- The app is ad-hoc signed. To share it with other Macs, sign it with a Developer ID and notarize it.
 
 ## Configuration
 

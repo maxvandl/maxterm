@@ -10,7 +10,12 @@ enum AppPaths {
         let fm = FileManager.default
         let url = ProcessInfo.processInfo.environment["MAXTERM_HOME"].map { URL(fileURLWithPath: $0) }
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".maxterm")
-        try? fm.createDirectory(at: url, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
+        for name in ["settings.json", "sessions.json", "groups.json"] {
+            let file = url.appendingPathComponent(name).path
+            if fm.fileExists(atPath: file) { try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file) }
+        }
         // Earlier builds kept sessions in Application Support (as MaxTerm, before that WindTermSwift).
         let sessions = url.appendingPathComponent("sessions.json")
         if ProcessInfo.processInfo.environment["MAXTERM_HOME"] == nil, !fm.fileExists(atPath: sessions.path) {
@@ -22,6 +27,12 @@ enum AppPaths {
         }
         return url
     }()
+
+    /// Writes a config file readable only by the user (sessions list hosts, users and key paths).
+    static func writePrivate(_ data: Data, to url: URL) throws {
+        try data.write(to: url, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
 
     static var sessions: URL { home.appendingPathComponent("sessions.json") }
     static var settings: URL { home.appendingPathComponent("settings.json") }
@@ -66,7 +77,7 @@ final class Settings {
 
     private func save() {
         guard let data = try? JSONSerialization.data(withJSONObject: values, options: [.prettyPrinted, .sortedKeys]) else { return }
-        try? data.write(to: file, options: .atomic)
+        try? AppPaths.writePrivate(data, to: file)
     }
 
     /// Earlier builds stored settings in UserDefaults (bundle id, or the WindTermSwift/MaxTerm process name).

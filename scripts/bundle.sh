@@ -45,5 +45,6 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-codesign --force --deep --sign - "$APP"
+# Hardened runtime: ignores DYLD_* injection and enforces library validation (no entitlements needed).
+codesign --force --deep --options runtime --sign - "$APP"
 echo "built $APP"

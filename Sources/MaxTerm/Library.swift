@@ -10,28 +10,36 @@ struct SSHTarget: Codable, Hashable {
 
     var destination: String { user.map { "\($0)@\(host)" } ?? host }
 
-    /// Arguments shared by ssh (`-p`) and, with `scpArgs`, scp (`-P`).
+    /// ssh options, then `--` and the destination. The `--` matters: a host or user from the address bar,
+    /// sessions.json, a WindTerm import or ~/.ssh/config that starts with "-" (e.g. "-oProxyCommand=…")
+    /// would otherwise be read as an ssh option and could run a local command.
     var sshArgs: [String] {
-        if viaAlias { return [host] }
+        if viaAlias { return ["--", host] }
         var a: [String] = []
         if let port { a += ["-p", String(port)] }
         if let identityFile, !identityFile.isEmpty { a += ["-i", (identityFile as NSString).expandingTildeInPath] }
-        return a + [destination]
+        return a + ["--", destination]
     }
 
+    /// scp options ending with `--`, so the source and destination operands that follow are never options.
     var scpOptions: [String] {
-        if viaAlias { return [] }
+        if viaAlias { return ["--"] }
         var a: [String] = []
         if let port { a += ["-P", String(port)] }
         if let identityFile, !identityFile.isEmpty { a += ["-i", (identityFile as NSString).expandingTildeInPath] }
-        return a
+        return a + ["--"]
+    }
+
+    /// Host and user must not look like options or carry whitespace/control characters.
+    static func isSafeComponent(_ s: String) -> Bool {
+        !s.isEmpty && !s.hasPrefix("-") && !s.unicodeScalars.contains { CharacterSet.whitespacesAndNewlines.contains($0) || CharacterSet.controlCharacters.contains($0) }
     }
 
     /// Parses "user@host:port", "host" or an ssh-config alias.
     static func parse(_ text: String, aliases: Set<String>) -> SSHTarget? {
         let s = text.trimmingCharacters(in: .whitespaces)
         guard !s.isEmpty else { return nil }
-        if aliases.contains(s) { return SSHTarget(host: s, viaAlias: true) }
+        if aliases.contains(s) { return isSafeComponent(s) ? SSHTarget(host: s, viaAlias: true) : nil }
         var rest = s, user: String?, port: Int?
         if let at = rest.lastIndex(of: "@") {
             user = String(rest[..<at]); rest = String(rest[rest.index(after: at)...])
@@ -39,7 +47,7 @@ struct SSHTarget: Codable, Hashable {
         if let colon = rest.lastIndex(of: ":"), let p = Int(rest[rest.index(after: colon)...]) {
             port = p; rest = String(rest[..<colon])
         }
-        guard !rest.isEmpty else { return nil }
+        guard isSafeComponent(rest), user.map(isSafeComponent) ?? true, (port ?? 22) > 0, (port ?? 22) < 65536 else { return nil }
         return SSHTarget(host: rest, user: user, port: port)
     }
 }
@@ -89,7 +97,7 @@ final class SessionLibrary: ObservableObject {
 
     private func saveGroups() {
         let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted]
-        if let data = try? enc.encode(emptyGroups) { try? data.write(to: groupsFile, options: .atomic) }
+        if let data = try? enc.encode(emptyGroups) { try? AppPaths.writePrivate(data, to: groupsFile) }
     }
 
     func upsert(_ s: SavedSession) {
@@ -103,7 +111,7 @@ final class SessionLibrary: ObservableObject {
 
     fileprivate func save() {
         let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        if let data = try? enc.encode(items) { try? data.write(to: file, options: .atomic) }
+        if let data = try? enc.encode(items) { try? AppPaths.writePrivate(data, to: file) }
     }
 }
 

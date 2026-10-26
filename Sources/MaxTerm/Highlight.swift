@@ -143,6 +143,8 @@ final class OutputHighlighter {
     private var alternateScreen = false
     private var defaultForeground = true
     private var pending: [UInt8] = []           // incomplete escape sequence or UTF-8 tail from the last chunk
+    /// An unterminated OSC/DCS would otherwise be buffered forever, hiding all later output and growing memory.
+    static let maxPending = 64 * 1024
 
     func process(_ input: ArraySlice<UInt8>) -> [UInt8] {
         let bytes = pending + input
@@ -166,7 +168,9 @@ final class OutputHighlighter {
             let b = bytes[i]
             if b == 0x1b {
                 guard let end = Self.escapeEnd(bytes, from: i) else {
-                    flushText(); pending = Array(bytes[i...]); return out
+                    flushText()
+                    if bytes.count - i > Self.maxPending { out += bytes[i...]; return out }   // give up, pass through
+                    pending = Array(bytes[i...]); return out
                 }
                 flushText()
                 let seq = bytes[i..<end]
@@ -316,13 +320,26 @@ final class WindTerminalView: TerminalView, TerminalViewDelegate, LocalProcessDe
     func scrolled(source: TerminalView, position: Double) {}
     func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
 
+    /// OSC 52 write: programs (vim, tmux) may set the clipboard; capped so output can't flood it.
     func clipboardCopy(source: TerminalView, content: Data) {
-        guard let text = String(data: content, encoding: .utf8) else { return }
+        guard content.count <= 1 << 20, let text = String(data: content, encoding: .utf8) else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
     }
 
-    func clipboardRead(source: TerminalView) -> Data? {
-        NSPasteboard.general.string(forType: .string)?.data(using: .utf8)
+    /// OSC 52 read is refused: any remote host, or a file you `cat`, could otherwise silently read the clipboard.
+    func clipboardRead(source: TerminalView) -> Data? { nil }
+
+    /// Links in output (OSC 8 or detected URLs) open only for web and mail schemes; output controls the URL,
+    /// so file:, custom app schemes and the like are ignored.
+    func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
+        guard let url = Self.safeLinkURL(link) else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    static func safeLinkURL(_ link: String) -> URL? {
+        guard let url = URL(string: link), let scheme = url.scheme?.lowercased(),
+              ["http", "https", "mailto"].contains(scheme) else { return nil }
+        return url
     }
 }

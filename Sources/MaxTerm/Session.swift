@@ -106,6 +106,7 @@ enum DockPane: String, CaseIterable { case session = "Session", shell = "Shell",
     private var connectionWatchers: [UUID: AnyCancellable] = [:]
 
     func open(_ kind: SessionKind, name: String? = nil) {
+        guard !locked else { return }
         let session = Session(kind: kind, name: name)
         connectionWatchers[session.id] = session.$connected.dropFirst()
             .sink { [weak self] _ in self?.objectWillChange.send() }
@@ -130,8 +131,9 @@ enum DockPane: String, CaseIterable { case session = "Session", shell = "Shell",
         return true
     }
 
-    func close(_ session: Session) {
-        guard let idx = sessions.firstIndex(where: { $0.id == session.id }) else { return }
+    /// `force` is for the shell exiting on its own, which must close its tab even while the screen is locked.
+    func close(_ session: Session, force: Bool = false) {
+        guard force || !locked, let idx = sessions.firstIndex(where: { $0.id == session.id }) else { return }
         session.terminalView?.terminate()
         connectionWatchers[session.id] = nil
         sessions.remove(at: idx)
@@ -140,10 +142,10 @@ enum DockPane: String, CaseIterable { case session = "Session", shell = "Shell",
         }
     }
 
-    func disconnectCurrent() { current?.terminalView?.terminate() }
+    func disconnectCurrent() { if !locked { current?.terminalView?.terminate() } }
 
     func reconnectCurrent() {
-        guard let s = current, !s.connected else { return }
+        guard !locked, let s = current, !s.connected else { return }
         s.connected = true
         s.generation += 1
     }
@@ -159,7 +161,7 @@ enum DockPane: String, CaseIterable { case session = "Session", shell = "Shell",
 
     func reloadHosts() { hosts = SSHConfig.load() }
 
-    func closeAll() { sessions.forEach(close) }
+    func closeAll() { sessions.forEach { close($0) } }
 
     /// Shells listed in /etc/shells, shown in the Shell pane.
     static let shells: [String] = {

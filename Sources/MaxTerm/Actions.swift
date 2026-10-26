@@ -9,12 +9,14 @@ let searchEngines: [(name: String, url: String)] = [
     ("Google", "https://google.com/search?q={q}"),
     ("Bing", "https://bing.com/search?q={q}"),
     ("Github", "https://github.com/search?q={q}"),
-    ("Stackoverflow", "http://stackoverflow.com/search?q={q}"),
+    ("Stackoverflow", "https://stackoverflow.com/search?q={q}"),   // WindTerm's config uses plain http
 ]
 
 /// Actions named after WindTerm's wind.actions ids; used by the in-window menu bar and the macOS menu.
 extension SessionStore {
-    private var view: WindTerminalView? { current?.terminalView }
+    /// The terminal of the current tab, or nil while the screen is locked, so menu actions (copy, paste,
+    /// save selection, search online) can't reach session content from under the lock.
+    private var view: WindTerminalView? { locked ? nil : current?.terminalView }
 
     func copyText() { if let v = view { v.copy(v) } }
     func pasteText() { if let v = view { v.paste(v) } }
@@ -22,6 +24,7 @@ extension SessionStore {
     func selectAllText() { view?.selectAll() }
 
     func copyToPasteboard(_ text: String) {
+        guard !locked else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
     }
@@ -63,13 +66,33 @@ extension SessionStore {
 
     func gotoSession() { showLeftDock = true; leftPane = .session; focusMode = false; focusFilterTick += 1 }
 
-    /// Mode > Lock Screen: hides the window content until the macOS account owner authenticates.
+    /// Mode > Lock Screen: hides the window content and blocks keyboard input to it (see LockKeyMonitor)
+    /// until the macOS account owner authenticates. Refused when the Mac has no password or Touch ID,
+    /// since such a lock could not be protected.
+    func lock() {
+        guard !locked else { return }
+        var error: NSError?
+        guard LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+            let alert = NSAlert()
+            alert.messageText = "Lock Screen needs a login password or Touch ID"
+            alert.informativeText = error?.localizedDescription ?? ""
+            alert.runModal()
+            return
+        }
+        search.visible = false
+        focusMode = false
+        for w in NSApp.windows { w.makeFirstResponder(nil) }    // the terminal must not keep keyboard focus
+        locked = true
+    }
+
     func unlock() {
         let ctx = LAContext()
-        var error: NSError?
-        guard ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { locked = false; return }
         ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "unlock MaxTerm") { ok, _ in
-            if ok { DispatchQueue.main.async { self.locked = false } }
+            guard ok else { return }
+            DispatchQueue.main.async {
+                self.locked = false
+                if let v = self.current?.terminalView { v.window?.makeFirstResponder(v) }
+            }
         }
     }
 
@@ -178,7 +201,7 @@ extension SessionStore {
                 },
                 .item("Always On Top", checked: self.alwaysOnTop, self.toggleAlwaysOnTop),
                 .sep,
-                .item("Lock Screen", "⌥⌘L") { self.locked = true },
+                .item("Lock Screen", "⌥⌘L") { self.lock() },
             ] }),
             ("Tool", { [
                 .disabled("Sync Input..."),

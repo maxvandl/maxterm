@@ -85,7 +85,7 @@ struct MaxTermApp: App {
                 Button("Syntax Highlight") { ThemeManager.shared.highlightOutput.toggle() }
                 Button("Always On Top") { store.toggleAlwaysOnTop() }
                 Divider()
-                Button("Lock Screen") { store.locked = true }.keyboardShortcut("l", modifiers: [.command, .option])
+                Button("Lock Screen") { store.lock() }.keyboardShortcut("l", modifiers: [.command, .option])
             }
         }
     }

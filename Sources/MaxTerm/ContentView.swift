@@ -25,7 +25,7 @@ struct ContentView: View {
                     ZStack {
                         // Keep every terminal alive; only the selected one is visible.
                         ForEach(store.sessions) { session in
-                            TerminalHost(session: session, active: store.selection == session.id) { store.close(session) }
+                            TerminalHost(session: session, active: store.selection == session.id) { store.close(session, force: true) }
                                 .opacity(store.selection == session.id ? 1 : 0)
                                 .allowsHitTesting(store.selection == session.id)
                         }
@@ -45,6 +45,7 @@ struct ContentView: View {
         .background(ThemedWindow())
         .overlay { if store.locked { LockOverlay() } }
         .background(FindKeyMonitor { store.search.show() })
+        .background(LockKeyMonitor(store: store))
     }
 }
 
@@ -270,7 +271,7 @@ struct StatusBar: View {
             TimelineView(.periodic(from: .now, by: 2)) { ctx in
                 Text(ctx.date.formatted(date: .numeric, time: .shortened))
             }
-            Button { store.locked = true } label: { Text("🔒 Lock Screen") }.buttonStyle(.plain)
+            Button { store.lock() } label: { Text("🔒 Lock Screen") }.buttonStyle(.plain)
                 .help("Lock Screen (⌥⌘L)")
         }
         .font(Theme.font(12)).foregroundStyle(Theme.fg)
@@ -434,7 +435,6 @@ struct SessionPane: View {
     @State private var newGroupParent: String?
     @State private var newGroupName = ""
 
-    private static let sshGroup = "~/.ssh/config"
     private func matches(_ s: String) -> Bool { filter.isEmpty || s.localizedCaseInsensitiveContains(filter) }
 
     var body: some View {
@@ -495,28 +495,6 @@ struct SessionPane: View {
                         }
                 }
             }
-            let hosts = store.hosts.filter { matches($0.alias) || matches($0.hostName ?? "") }
-            if !hosts.isEmpty {
-                folder(Self.sshGroup, Self.sshGroup, open: isOpen(Self.sshGroup), depth: 0)
-                if isOpen(Self.sshGroup) {
-                    ForEach(hosts) { h in
-                        TreeRow(title: h.alias, subtitle: h.hostName, icon: "network",
-                                status: store.connectionStatus(for: h.target), depth: 1,
-                                selected: selected == "ssh:" + h.alias)
-                            .onTapGesture(count: 2) { store.open(.ssh(h.target)) }
-                            .simultaneousGesture(TapGesture().onEnded { selected = "ssh:" + h.alias })
-                            .contextMenu {
-                                Button("Open") { store.open(.ssh(h.target)) }
-                                Button("Open SCP (Two Panels)") { store.open(.scp(h.target), name: h.alias) }
-                                Button("Save to Library...") {
-                                    editing = SavedSession(name: h.alias, group: "Imported",
-                                                           target: SSHTarget(host: h.hostName ?? h.alias, user: h.user,
-                                                                             port: h.port.flatMap(Int.init)))
-                                }
-                            }
-                    }
-                }
-            }
         }
     }
 
@@ -538,13 +516,11 @@ struct SessionPane: View {
                 disclosure: open, depth: depth)
             .onTapGesture { if expanded.contains(path) { expanded.remove(path) } else { expanded.insert(path) } }
             .contextMenu {
-                if path != Self.sshGroup {
-                    Button("New Session in Group...") { newSession(in: path) }
-                    Button("New Subgroup...") { askGroup(in: path) }
-                    if !library.hasSessions(in: path) {
-                        Divider()
-                        Button("Delete Group", role: .destructive) { library.removeGroup(path) }
-                    }
+                Button("New Session in Group...") { newSession(in: path) }
+                Button("New Subgroup...") { askGroup(in: path) }
+                if !library.hasSessions(in: path) {
+                    Divider()
+                    Button("Delete Group", role: .destructive) { library.removeGroup(path) }
                 }
             }
     }
@@ -686,6 +662,35 @@ struct ShellPane: View {
 }
 
 // MARK: - Lock screen (Window.LockScreen)
+
+/// While locked, swallows every key press in the app except Return/Enter (the Unlock button) and ⌘Q,
+/// so nothing can be typed into a shell or triggered through menu shortcuts under the overlay.
+struct LockKeyMonitor: NSViewRepresentable {
+    let store: SessionStore
+
+    final class Coordinator {
+        var monitor: Any?
+        deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSView {
+        context.coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak store] event in
+            guard let store, store.locked else { return event }
+            return Self.allowedWhileLocked(event) ? event : nil
+        }
+        return NSView()
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    static func allowedWhileLocked(_ event: NSEvent) -> Bool {
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
+        if mods.isEmpty, event.keyCode == 36 || event.keyCode == 76 { return true }        // Return, keypad Enter
+        return mods == .command && event.charactersIgnoringModifiers?.lowercased() == "q"
+    }
+}
 
 struct LockOverlay: View {
     @EnvironmentObject var store: SessionStore

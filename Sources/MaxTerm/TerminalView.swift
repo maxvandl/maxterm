@@ -54,7 +54,9 @@ struct SessionTerminalView: NSViewRepresentable {
             session.size = (newRows, newCols)
         }
         func setTerminalTitle(source: WindTerminalView, title: String) {
-            if !title.isEmpty { session.title = title }
+            // Only local shells may retitle their tab: a remote host could otherwise make its tab look
+            // like another server (WindTerm keeps window.autoAdjustTabTitle off by default).
+            if session.isLocal, !title.isEmpty { session.title = String(title.prefix(200)) }
         }
         func hostCurrentDirectoryUpdate(source: WindTerminalView, directory: String?) {
             session.cwd = directory.flatMap { URL(string: $0)?.path } ?? directory
