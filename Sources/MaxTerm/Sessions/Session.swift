@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 import Combine
 import SwiftTerm
 
@@ -97,6 +98,7 @@ enum DockPane: String, CaseIterable { case session = "Session", shell = "Shell",
 
     init() {
         search.store = self
+        library.watchForChanges()                // pick up edits from `MaxTerm mcp` and other processes
     }
 
     var current: Session? { sessions.first { $0.id == selection } }
@@ -159,6 +161,22 @@ enum DockPane: String, CaseIterable { case session = "Session", shell = "Shell",
     }
 
     func reloadHosts() { hosts = SSHConfig.load() }
+
+    /// maxterm://open?session=<id>&kind=terminal|scp|monitor opens a saved session (used by the MCP
+    /// open_session tool). Only saved sessions can be opened this way, never arbitrary hosts.
+    func handle(url: URL) {
+        guard url.scheme == "maxterm", url.host == "open",
+              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+              let id = items.first(where: { $0.name == "session" })?.value.flatMap(UUID.init(uuidString:)) else { return }
+        library.reload()
+        guard let s = library.items.first(where: { $0.id == id }) else { return }
+        switch items.first(where: { $0.name == "kind" })?.value {
+        case "scp": open(.scp(s.target), name: s.name)
+        case "monitor": open(.monitor(s.target), name: s.name)
+        default: open(.ssh(s.target), name: s.name)
+        }
+        NSApp?.activate(ignoringOtherApps: true)        // nil when there is no app (tests)
+    }
 
     func closeAll() { sessions.forEach { close($0) } }
 

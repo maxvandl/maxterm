@@ -61,24 +61,67 @@ struct SavedSession: Codable, Identifiable, Hashable {
 
 /// User-defined sessions (~/.maxterm/sessions.json) and groups created without sessions (~/.maxterm/groups.json).
 final class SessionLibrary: ObservableObject {
-    @Published fileprivate(set) var items: [SavedSession] = []
+    @Published private(set) var items: [SavedSession] = []
     /// Group paths ("prod>web") that exist on their own; groups holding sessions come from the sessions.
     @Published private(set) var emptyGroups: [String] = []
     private let file = AppPaths.sessions
     private let groupsFile = AppPaths.home.appendingPathComponent("groups.json")
+    private var watcher: DispatchSourceFileSystemObject?
+    private var pendingReload: DispatchWorkItem?
 
-    init() {
-        if let data = try? Data(contentsOf: file),
-           let decoded = try? JSONDecoder().decode([SavedSession].self, from: data) { items = decoded }
-        if let data = try? Data(contentsOf: groupsFile),
-           let decoded = try? JSONDecoder().decode([String].self, from: data) { emptyGroups = decoded }
+    init() { reload() }
+
+    /// Re-reads sessions.json and groups.json (other processes, such as `MaxTerm mcp`, edit them too).
+    func reload() {
+        let sessions = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([SavedSession].self, from: $0) } ?? []
+        let groups = (try? Data(contentsOf: groupsFile)).flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
+        if sessions != items { items = sessions }
+        if groups != emptyGroups { emptyGroups = groups }
+    }
+
+    /// Reloads on the main queue whenever a file in ~/.maxterm changes. Writes are atomic renames,
+    /// so the folder is watched rather than the files themselves.
+    func watchForChanges() {
+        guard watcher == nil else { return }
+        let fd = open(AppPaths.home.path, O_EVTONLY)
+        guard fd >= 0 else { return }
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename], queue: .main)
+        source.setEventHandler { [weak self] in
+            self?.pendingReload?.cancel()
+            let work = DispatchWorkItem { self?.reload() }
+            self?.pendingReload = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
+        }
+        source.setCancelHandler { close(fd) }
+        source.resume()
+        watcher = source
+    }
+
+    deinit { watcher?.cancel() }
+
+    // MARK: Groups
+
+    /// "a > b >  c" → "a>b>c"; nested groups are written with ">".
+    static func normalizeGroup(_ path: String) -> String {
+        path.split(separator: ">").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: ">")
+    }
+
+    var groups: [String] { Array(Set(items.map(\.group) + emptyGroups)).sorted() }
+
+    /// Every group path including the parents of nested groups ("prod", "prod>web").
+    var allGroups: [String] {
+        var all = Set<String>()
+        for g in groups {
+            var parts: [Substring] = []
+            for p in g.split(separator: ">") { parts.append(p); all.insert(parts.joined(separator: ">")) }
+        }
+        return all.sorted()
     }
 
     /// Adds a group path; nested groups use ">" ("prod>web").
     func addGroup(_ path: String) {
-        let clean = path.split(separator: ">").map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }.joined(separator: ">")
-        guard !clean.isEmpty, !groups.contains(clean) else { return }
+        let clean = Self.normalizeGroup(path)
+        guard !clean.isEmpty, !allGroups.contains(clean) else { return }
         emptyGroups.append(clean)
         saveGroups()
     }
@@ -95,10 +138,25 @@ final class SessionLibrary: ObservableObject {
         saveGroups()
     }
 
+    /// Renames or moves a group with everything below it: "prod" → "live" turns "prod>web" into "live>web".
+    func renameGroup(_ old: String, to new: String) {
+        let old = Self.normalizeGroup(old), new = Self.normalizeGroup(new)
+        guard !old.isEmpty, !new.isEmpty, old != new else { return }
+        func moved(_ g: String) -> String? {
+            g == old ? new : g.hasPrefix(old + ">") ? new + g.dropFirst(old.count) : nil
+        }
+        for i in items.indices { if let g = moved(items[i].group) { items[i].group = g } }
+        emptyGroups = Array(Set(emptyGroups.map { moved($0) ?? $0 })).sorted()
+        save()
+        saveGroups()
+    }
+
     private func saveGroups() {
         let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted]
         if let data = try? enc.encode(emptyGroups) { try? AppPaths.writePrivate(data, to: groupsFile) }
     }
+
+    // MARK: Sessions
 
     func upsert(_ s: SavedSession) {
         if let i = items.firstIndex(where: { $0.id == s.id }) { items[i] = s } else { items.append(s) }
@@ -107,20 +165,8 @@ final class SessionLibrary: ObservableObject {
 
     func remove(_ s: SavedSession) { items.removeAll { $0.id == s.id }; save() }
 
-    var groups: [String] { Array(Set(items.map(\.group) + emptyGroups)).sorted() }
-
-    fileprivate func save() {
+    private func save() {
         let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         if let data = try? enc.encode(items) { try? AppPaths.writePrivate(data, to: file) }
-    }
-}
-
-extension SessionLibrary {
-    /// Adds or replaces sessions by id in one write.
-    func merge(_ sessions: [SavedSession]) {
-        for s in sessions {
-            if let i = items.firstIndex(where: { $0.id == s.id }) { items[i] = s } else { items.append(s) }
-        }
-        save()
     }
 }

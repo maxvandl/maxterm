@@ -14,5 +14,12 @@
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>app.maxterm.MaxTerm</string>
+      <key>CFBundleURLSchemes</key><array><string>maxterm</string></array>
+    </dict>
+  </array>
 </dict>
 </plist>

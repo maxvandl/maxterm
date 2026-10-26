@@ -16,7 +16,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 /// Function keys (F3) as SwiftUI key equivalents.
 private func fkey(_ code: Int) -> KeyEquivalent { KeyEquivalent(Character(UnicodeScalar(code)!)) }
 
-@main
 struct MaxTermApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var store = SessionStore()
@@ -26,6 +25,7 @@ struct MaxTermApp: App {
         Window("MaxTerm", id: "main") {
             ContentView()
                 .environmentObject(store)
+                .onOpenURL { store.handle(url: $0) }
                 .frame(minWidth: 900, minHeight: 520)
                 .onAppear { if store.sessions.isEmpty { store.open(.local) } }
         }

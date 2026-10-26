@@ -17,6 +17,7 @@ A native macOS terminal and SSH client written in Swift (SwiftUI + AppKit) on to
   network rates and a process table, sampled every 2 s over one SSH connection
 - Menu bar, toolbar with address bar, status bar, focus mode and lock screen
 - Themes and fonts loaded from `~/.maxterm`
+- MCP server (`MaxTerm mcp`) for managing and opening sessions from AI assistants
 
 ## Install
 
@@ -94,6 +95,43 @@ To distribute outside Homebrew without Gatekeeper prompts, sign with a Developer
 CI (`.github/workflows/ci.yml`) builds, tests and packages every push and pull request; `secrets.yml` runs
 gitleaks; Dependabot keeps actions and Swift dependencies current.
 
+## MCP server
+
+`MaxTerm mcp` serves the [Model Context Protocol](https://modelcontextprotocol.io) on stdio, so an AI assistant can
+manage your sessions, for example "add session web-01 (deploy@10.0.0.21) to group prod>web".
+
+| Tool | What it does |
+|---|---|
+| `list_sessions` | sessions, optionally in a group (with subgroups) or matching text |
+| `list_groups` | groups with session counts |
+| `add_session` | save a session (`name`, `host`, `user`, `port`, `identity_file`, `group`) |
+| `update_session`, `move_session`, `remove_session` | change, move or delete a session |
+| `add_group`, `rename_group`, `remove_group` | manage groups (`remove_group` only for groups without sessions) |
+| `open_session` | open a saved session in MaxTerm as a `terminal`, `scp` or `monitor` tab |
+
+Sessions are referred to by id, name, or `group>name`. Inputs are validated like the app's forms: hosts and users
+that look like ssh options are rejected. A running MaxTerm picks up changes immediately. `open_session` uses
+`maxterm://open?session=<id>` links, which only open sessions that are already saved.
+
+Claude Code:
+
+```sh
+claude mcp add maxterm -- /Applications/MaxTerm.app/Contents/MacOS/MaxTerm mcp
+```
+
+Claude Desktop and other clients (`claude_desktop_config.json` or the client's MCP settings):
+
+```json
+{
+  "mcpServers": {
+    "maxterm": {
+      "command": "/Applications/MaxTerm.app/Contents/MacOS/MaxTerm",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
 ## Configuration
 
 Everything lives in `~/.maxterm` (override with the `MAXTERM_HOME` environment variable). The folder is created
@@ -152,6 +190,7 @@ Sources/MaxTerm/
   Terminal/   pty terminal view, output highlighter, find
   Files/      file listing, SCP tab, transfer progress
   Monitor/    host monitor model and view
+  MCP/        Model Context Protocol server (`MaxTerm mcp`) and session tools
   Theme/      themes, fonts, window appearance
   UI/         main window, docks, menus, lock screen, session editor
   Resources/  app icon
