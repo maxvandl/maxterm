@@ -413,4 +413,68 @@ final class CoreTests: XCTestCase {
         store.close(store.current!, force: true)                                   // the shell exited by itself
         XCTAssertTrue(store.sessions.isEmpty)
     }
+
+    // MARK: CPU / memory monitor
+
+    private static let procBlock = """
+    cpu  4705 356 584 3699 23 0 23 0 0 0
+    MemTotal:        8000000 kB
+    MemAvailable:    2000000 kB
+    SwapTotal:       1048576 kB
+    SwapFree:         524288 kB
+    0.52 0.58 0.59 1/389 12345
+    """
+
+    func testProcSnapshotParseAndCpuDelta() {
+        let a = ProcSnapshot.parse(Self.procBlock)
+        XCTAssertEqual(a.cpuTotal, 4705 + 356 + 584 + 3699 + 23 + 0 + 23 + 0)
+        XCTAssertEqual(a.cpuIdle, 3699 + 23)
+        XCTAssertEqual(a.memTotalKB, 8_000_000); XCTAssertEqual(a.memAvailableKB, 2_000_000)
+        XCTAssertEqual(a.swapFreeKB, 524_288)
+        XCTAssertEqual(a.load, [0.52, 0.58, 0.59])
+        var b = a; b.cpuTotal += 200; b.cpuIdle += 50                    // 150 of 200 ticks busy
+        XCTAssertEqual(ProcSnapshot.cpuPercent(from: a, to: b), 75)
+        XCTAssertNil(ProcSnapshot.cpuPercent(from: b, to: a))             // counters went backwards (reboot)
+    }
+
+    @MainActor func testMonitorIngestBuildsSamples() {
+        let m = MonitorModel(target: SSHTarget(host: "h"))
+        var snap = ProcSnapshot.parse(Self.procBlock)
+        m.ingest(snap)
+        XCTAssertTrue(m.samples.isEmpty, "the first snapshot only sets the baseline")
+        for i in 1...(MonitorModel.window + 5) {
+            snap.cpuTotal += 100; snap.cpuIdle += 75
+            m.ingest(snap, at: Date(timeIntervalSince1970: Double(i)))
+        }
+        XCTAssertEqual(m.samples.count, MonitorModel.window)
+        XCTAssertEqual(m.samples.last?.cpu, 25)
+        XCTAssertEqual(m.samples.last?.memory, 75)                          // 6 of 8 GB used
+        XCTAssertEqual(m.state, .live)
+    }
+
+    /// The remote loop, run locally against fake /proc files for two rounds, parses into valid snapshots.
+    func testMonitorRemoteScriptOutput() throws {
+        let fm = FileManager.default
+        let proc = fm.temporaryDirectory.appendingPathComponent("fakeproc-\(UUID().uuidString)")
+        try fm.createDirectory(at: proc, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: proc) }
+        let lines = Self.procBlock.split(separator: "\n").map(String.init)
+        try (lines[0] + "\ncpu0 1 2 3 4\n").write(to: proc.appendingPathComponent("stat"), atomically: true, encoding: .utf8)
+        try (lines[1...4].joined(separator: "\n") + "\nBuffers: 1 kB\n").write(to: proc.appendingPathComponent("meminfo"), atomically: true, encoding: .utf8)
+        try (lines[5] + "\n").write(to: proc.appendingPathComponent("loadavg"), atomically: true, encoding: .utf8)
+
+        let script = MonitorModel.remoteScript
+            .replacingOccurrences(of: "/proc/", with: proc.path + "/")
+            .replacingOccurrences(of: "while :; do", with: "for i in 1 2; do")
+            .replacingOccurrences(of: "sleep \(MonitorModel.interval)", with: "true")
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", script]
+        let out = Pipe(); p.standardOutput = out
+        try p.run(); p.waitUntilExit()
+        let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        let blocks = text.components(separatedBy: "---\n").filter { !$0.isEmpty }
+        XCTAssertEqual(blocks.count, 2)
+        XCTAssertEqual(blocks.map { ProcSnapshot.parse($0) }, [ProcSnapshot.parse(Self.procBlock), ProcSnapshot.parse(Self.procBlock)])
+    }
 }

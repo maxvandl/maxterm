@@ -76,6 +76,8 @@ struct TerminalHost: View {
     var body: some View {
         if case .scp(let target) = session.kind {
             ScpView(request: ScpRequest(name: session.title, target: target), isVisibleTab: active)
+        } else if case .monitor(let target) = session.kind {
+            MonitorView(name: session.title, target: target)
         } else {
             SessionTerminalView(session: session, onExit: onExit).id(session.generation)
         }

@@ -184,6 +184,7 @@ struct TabItem: View {
             Button("Rename Tab") { draft = session.title; renaming = true }
             if case .ssh(let t) = session.kind {
                 Button("Open SCP (Two Panels)") { store.open(.scp(t), name: session.title) }
+                Button("Open CPU/Memory Monitor") { store.open(.monitor(t), name: session.title) }
             }
             Button("Close Tab") { store.close(session) }
         }
@@ -490,6 +491,7 @@ struct SessionPane: View {
                         .contextMenu {
                             Button("Open") { store.open(.ssh(s.target), name: s.name) }
                             Button("Open SCP (Two Panels)") { store.open(.scp(s.target), name: s.name) }
+                            Button("Open CPU/Memory Monitor") { store.open(.monitor(s.target), name: s.name) }
                             Button("Edit...") { editing = s }
                             Button("Delete", role: .destructive) { library.remove(s) }
                         }
@@ -604,6 +606,7 @@ struct ActiveRow: View {
         case .local, .shell: return "apple.terminal"
         case .ssh: return "terminal"
         case .scp: return "arrow.left.arrow.right"
+        case .monitor: return "chart.xyaxis.line"
         }
     }
 
@@ -611,7 +614,7 @@ struct ActiveRow: View {
         switch session.kind {
         case .local: return "zsh"
         case .shell(let p): return p
-        case .ssh(let t), .scp(let t): return t.destination
+        case .ssh(let t), .scp(let t), .monitor(let t): return t.destination
         }
     }
 
@@ -623,6 +626,7 @@ struct ActiveRow: View {
                 Button("Activate") { store.selection = session.id }
                 if case .ssh(let t) = session.kind {
                     Button("Open SCP (Two Panels)") { store.open(.scp(t), name: session.title) }
+                    Button("Open CPU/Memory Monitor") { store.open(.monitor(t), name: session.title) }
                 }
                 if case .ssh = session.kind {
                     if session.connected {

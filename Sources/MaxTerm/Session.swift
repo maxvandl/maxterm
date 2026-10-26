@@ -9,6 +9,8 @@ enum SessionKind: Hashable {
     case ssh(SSHTarget)
     /// Two-panel SCP file manager tab for an SSH target.
     case scp(SSHTarget)
+    /// Live CPU / memory charts for an SSH target.
+    case monitor(SSHTarget)
 }
 
 final class Session: Identifiable, ObservableObject {
@@ -29,6 +31,7 @@ final class Session: Identifiable, ObservableObject {
         case .shell(let path): title = name ?? (path as NSString).lastPathComponent
         case .ssh(let t): title = name ?? t.host
         case .scp(let t): title = "SCP · " + (name ?? t.host)
+        case .monitor(let t): title = "CPU · " + (name ?? t.host)
         }
     }
 
@@ -45,14 +48,14 @@ final class Session: Identifiable, ObservableObject {
     }
 
     var isLocal: Bool {
-        switch kind { case .local, .shell: return true; case .ssh, .scp: return false }
+        switch kind { case .local, .shell: return true; case .ssh, .scp, .monitor: return false }
     }
 
     /// Edit > Copy Session Url.
     var url: String {
         switch kind {
         case .local, .shell: return "file://" + (cwd ?? NSHomeDirectory())
-        case .ssh(let t), .scp(let t): return "ssh://\(t.destination)" + (t.port.map { ":\($0)" } ?? "")
+        case .ssh(let t), .scp(let t), .monitor(let t): return "ssh://\(t.destination)" + (t.port.map { ":\($0)" } ?? "")
         }
     }
 
@@ -65,8 +68,8 @@ final class Session: Identifiable, ObservableObject {
             return (path, ["-l"])
         case .ssh(let target):
             return ("/usr/bin/ssh", target.sshArgs)
-        case .scp:
-            return ("/usr/bin/true", [])          // never started: SCP tabs show ScpView instead of a terminal
+        case .scp, .monitor:
+            return ("/usr/bin/true", [])          // never started: these tabs show their own views, not a terminal
         }
     }
 }

@@ -13,6 +13,8 @@ WindTerm's themes, fonts and saved sessions. MaxTerm is an independent project a
 - Find in terminal output (⌃F / ⌘F): match case, whole word, regex, "N of M" counter
 - Output syntax highlighting modeled on WindTerm's macOS lexer (errors, IPs, dates, numbers, permissions, …)
 - Two-panel SCP tab (local ↔ remote) with transfer progress, new folder and delete
+- CPU / memory monitor tab for Linux hosts: live charts over the last 5 minutes, load average and swap,
+  sampled every 2 s over one SSH connection (right-click a session → Open CPU/Memory Monitor)
 - WindTerm-style menu bar, toolbar with address bar, status bar, focus mode and lock screen
 
 ## Requirements
