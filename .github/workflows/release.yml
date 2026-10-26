@@ -1,0 +1,106 @@
+name: Release
+
+# Push a tag like v1.2.0 to publish a GitHub Release with DMGs for Apple Silicon, Intel and universal.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to (re)build, e.g. v1.2.0
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.arch }})
+    runs-on: macos-26
+    timeout-minutes: 40
+    strategy:
+      matrix:
+        arch: [arm64, x86_64, universal]
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 0
+
+      - name: Test
+        if: matrix.arch == 'arm64'
+        run: make test
+
+      - name: Build DMG
+        run: |
+          export VERSION="${TAG#v}"
+          make dmg ARCH=${{ matrix.arch }}
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' dist/MaxTerm.app/Contents/Info.plist
+          lipo -archs dist/MaxTerm.app/Contents/MacOS/MaxTerm
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dmg-${{ matrix.arch }}
+          path: dist/MaxTerm-${{ matrix.arch }}.dmg
+
+  publish:
+    name: Publish release
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dmg-*
+          merge-multiple: true
+          path: dist
+
+      - name: Checksums
+        run: cd dist && sha256sum *.dmg | tee SHA256SUMS.txt
+
+      - name: Create or update the release
+        run: |
+          notes="MaxTerm ${TAG}
+
+          - MaxTerm-universal.dmg: Apple Silicon and Intel
+          - MaxTerm-arm64.dmg: Apple Silicon
+          - MaxTerm-x86_64.dmg: Intel
+
+          The app is signed ad-hoc and not notarized: on first launch, right-click MaxTerm.app → Open."
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.dmg dist/SHA256SUMS.txt --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" dist/*.dmg dist/SHA256SUMS.txt --title "MaxTerm $TAG" --notes "$notes" \
+              --verify-tag --repo "$GITHUB_REPOSITORY"
+          fi
+
+  cask:
+    name: Update Homebrew cask
+    needs: publish
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: dmg-universal
+          path: dist
+
+      - name: Point the cask at this release
+        run: |
+          VERSION="${TAG#v}"
+          SHA="$(sha256sum dist/MaxTerm-universal.dmg | cut -d' ' -f1)"
+          scripts/update-cask.sh "$VERSION" "$SHA" "$GITHUB_REPOSITORY"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet; then echo "cask unchanged"; exit 0; fi
+          git commit -am "Cask: MaxTerm $VERSION"
+          git push

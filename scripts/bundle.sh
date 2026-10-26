@@ -1,12 +1,21 @@
 #!/bin/zsh
 # Builds dist/MaxTerm.app: release binary, AppIcon.icns, Packaging/Info.plist, SwiftPM resource bundles,
 # ad-hoc signature with the hardened runtime.
-# Usage: scripts/bundle.sh
+# Usage: [ARCH=arm64|x86_64|intel|universal] scripts/bundle.sh   (default: this Mac's architecture)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-swift build -c release
-BIN="$(swift build -c release --show-bin-path)"
+ARCH="${ARCH:-}"
+case "$ARCH" in
+  "")         ARCH_FLAGS=() ;;
+  arm64)      ARCH_FLAGS=(--arch arm64) ;;
+  x86_64|intel) ARCH_FLAGS=(--arch x86_64) ;;
+  universal)  ARCH_FLAGS=(--arch arm64 --arch x86_64) ;;
+  *) echo "unknown ARCH '$ARCH' (use arm64, x86_64, intel or universal)" >&2; exit 1 ;;
+esac
+
+swift build -c release "${ARCH_FLAGS[@]}"
+BIN="$(swift build -c release "${ARCH_FLAGS[@]}" --show-bin-path)"
 APP=dist/MaxTerm.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -32,4 +41,4 @@ sed "s/\$(VERSION)/$VERSION/" Packaging/Info.plist > "$APP/Contents/Info.plist"
 
 # Hardened runtime: ignores DYLD_* injection and enforces library validation (no entitlements needed).
 codesign --force --deep --options runtime --sign - "$APP"
-echo "built $APP"
+echo "built $APP ($(lipo -archs "$APP/Contents/MacOS/MaxTerm"))"

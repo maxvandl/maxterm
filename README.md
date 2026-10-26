@@ -18,6 +18,55 @@ A native macOS terminal and SSH client written in Swift (SwiftUI + AppKit) on to
 - Menu bar, toolbar with address bar, status bar, focus mode and lock screen
 - Themes and fonts loaded from `~/.maxterm`
 
+## Install
+
+Replace `OWNER` with the GitHub account or organization that hosts this repository.
+
+### Homebrew
+
+```sh
+brew tap OWNER/maxterm https://github.com/OWNER/maxterm
+brew install --cask OWNER/maxterm/maxterm
+```
+
+- Update: `brew upgrade --cask maxterm`
+- Remove: `brew uninstall --cask maxterm` (add `--zap` to also delete `~/.maxterm` with your sessions and settings)
+
+The cask installs the universal build, which runs on Apple Silicon and Intel Macs.
+
+### DMG
+
+Download a DMG from the [Releases](https://github.com/OWNER/maxterm/releases) page, open it and drag MaxTerm to
+Applications:
+
+| File | Macs |
+|---|---|
+| `MaxTerm-universal.dmg` | Apple Silicon and Intel |
+| `MaxTerm-arm64.dmg` | Apple Silicon (M1 and later) |
+| `MaxTerm-x86_64.dmg` | Intel |
+
+`SHA256SUMS.txt` on the release lists the checksums (`shasum -a 256 MaxTerm-universal.dmg`).
+
+### First launch
+
+Release builds are signed ad-hoc and not notarized, so macOS blocks the first launch. Either:
+
+- right-click MaxTerm in Applications → **Open** → **Open**, or
+- open **System Settings → Privacy & Security** and click **Open Anyway** next to the MaxTerm message.
+
+If macOS says the app "is damaged", the download is still quarantined. If you trust the build, clear the flag:
+`xattr -dr com.apple.quarantine /Applications/MaxTerm.app`.
+
+### From source
+
+```sh
+git clone https://github.com/OWNER/maxterm.git && cd maxterm
+make app              # dist/MaxTerm.app for this Mac
+make app-intel        # Intel (x86_64)
+make app-universal    # Apple Silicon + Intel
+cp -R dist/MaxTerm.app /Applications/
+```
+
 ## Requirements
 
 - macOS 13 or later
@@ -27,14 +76,23 @@ A native macOS terminal and SSH client written in Swift (SwiftUI + AppKit) on to
 ## Build and run
 
 ```sh
-make build     # swift build
-make run       # run the debug build
-make test      # swift test
-make app       # dist/MaxTerm.app (release, ad-hoc signature, hardened runtime)
-make dmg       # dist/MaxTerm.dmg
+make build            # swift build
+make run              # run the debug build
+make test             # swift test
+make app              # dist/MaxTerm.app (release, ad-hoc signature, hardened runtime)
+make dmg              # dist/MaxTerm.dmg
+make dmg ARCH=x86_64  # or arm64, intel, universal → dist/MaxTerm-<arch>.dmg
+make dmg-intel        # shortcut for ARCH=x86_64; also app-intel, app-universal, dmg-universal
 ```
 
-The app is signed ad-hoc. To distribute it to other Macs, sign it with a Developer ID certificate and notarize it.
+## Releases
+
+Push a tag such as `v1.2.0`. The Release workflow tests the code, builds DMGs for arm64, x86_64 and universal,
+publishes them with `SHA256SUMS.txt`, and updates `Casks/maxterm.rb` with the new version and checksum.
+To distribute outside Homebrew without Gatekeeper prompts, sign with a Developer ID certificate and notarize.
+
+CI (`.github/workflows/ci.yml`) builds, tests and packages every push and pull request; `secrets.yml` runs
+gitleaks; Dependabot keeps actions and Swift dependencies current.
 
 ## Configuration
 
@@ -99,7 +157,9 @@ Sources/MaxTerm/
   Resources/  app icon
 Tests/MaxTermTests/   one test file per area; tests use a temporary MAXTERM_HOME
 Packaging/            Info.plist for the app bundle
-scripts/              bundle.sh, dmg.sh, make-icon.swift
+Casks/                Homebrew cask (updated by the release workflow)
+scripts/              bundle.sh, dmg.sh, make-icon.swift, update-cask.sh
+.github/              CI, release and secret-scan workflows, Dependabot
 ```
 
 To render the monitor tab with synthetic data: `PREVIEW_OUT=/tmp/monitor.png swift test --filter RenderPreview`.
