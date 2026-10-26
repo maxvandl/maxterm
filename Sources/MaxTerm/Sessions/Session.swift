@@ -146,9 +146,15 @@ enum DockPane: String, CaseIterable { case session = "Session", shell = "Shell",
     func disconnectCurrent() { if !locked { current?.terminalView?.terminate() } }
 
     func reconnectCurrent() {
-        guard !locked, let s = current, !s.connected else { return }
+        guard !locked, let s = current else { return }
+        reconnect(s)
+    }
+
+    /// Starts a disconnected SSH tab again in place, keeping its output; Enter in the tab does the same.
+    func reconnect(_ s: Session) {
+        guard !locked, !s.connected else { return }
         s.connected = true
-        s.generation += 1
+        if let view = s.terminalView { view.restartProcess() } else { s.generation += 1 }
     }
 
     func select(index: Int) {

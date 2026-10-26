@@ -63,12 +63,16 @@ struct SessionTerminalView: NSViewRepresentable {
         }
         func processTerminated(source: PtyTerminalView, exitCode: Int32?) {
             // A finished local shell closes its tab; a dropped SSH connection stays for reconnect.
-            if session.isLocal { onExit() } else { session.connected = false }
+            if session.isLocal { onExit() } else { session.connected = false; source.offerRestart() }
+        }
+        func restartRequested(source: PtyTerminalView) {
+            session.connected = true
+            source.restartProcess()
         }
     }
 }
 
-/// Observes the session so a reconnect (generation bump) rebuilds the terminal.
+/// Observes the session so a generation bump rebuilds the terminal.
 struct TerminalHost: View {
     @ObservedObject var session: Session
     var active = true

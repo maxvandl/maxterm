@@ -7,6 +7,8 @@ import SwiftTerm
     func setTerminalTitle(source: PtyTerminalView, title: String)
     func hostCurrentDirectoryUpdate(source: PtyTerminalView, directory: String?)
     func processTerminated(source: PtyTerminalView, exitCode: Int32?)
+    /// Enter was pressed after the process ended (see `offerRestart`).
+    func restartRequested(source: PtyTerminalView)
 }
 
 /// A terminal view that owns its pty process and passes the output through `OutputHighlighter`.
@@ -16,6 +18,9 @@ final class PtyTerminalView: TerminalView, TerminalViewDelegate, LocalProcessDel
     let highlighter = OutputHighlighter()
     weak var processDelegate: PtyTerminalViewDelegate?
     private(set) var process: LocalProcess!
+    private var launch: (executable: String, args: [String], environment: [String]?, currentDirectory: String?)?
+    /// Set by `offerRestart` once the process has ended: input is no longer sent, Enter asks to restart.
+    private(set) var awaitingRestart = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -26,7 +31,28 @@ final class PtyTerminalView: TerminalView, TerminalViewDelegate, LocalProcessDel
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     func startProcess(executable: String, args: [String], environment: [String]?, currentDirectory: String?) {
+        launch = (executable, args, environment, currentDirectory)
         process.startProcess(executable: executable, args: args, environment: environment, currentDirectory: currentDirectory)
+    }
+
+    /// Prints a hint below the output and waits for Enter (a dropped or closed SSH connection).
+    func offerRestart() {
+        awaitingRestart = true
+        feed(text: "\r\n\u{1b}[0;7m Disconnected. Press Enter to reconnect. \u{1b}[0m\r\n")
+    }
+
+    /// Runs the same command again in this view, keeping the scrollback. A fresh LocalProcess is used
+    /// because one that has exited cannot be started again.
+    func restartProcess() {
+        guard let launch else { return }
+        if process.running { process.terminate() }
+        awaitingRestart = false
+        process = LocalProcess(delegate: self, dispatchQueue: .main)
+        feed(text: "\r\n")
+        process.startProcess(executable: launch.executable, args: launch.args,
+                             environment: launch.environment, currentDirectory: launch.currentDirectory)
+        var size = getWindowSize()
+        _ = process.updateWindowSize(&size)
     }
 
     func terminate() { process.terminate() }
@@ -39,6 +65,7 @@ final class PtyTerminalView: TerminalView, TerminalViewDelegate, LocalProcessDel
     }
 
     func processTerminated(_ source: LocalProcess, exitCode: Int32?) {
+        guard source === process else { return }              // a process replaced by restartProcess()
         processDelegate?.processTerminated(source: self, exitCode: exitCode)
     }
 
@@ -49,7 +76,10 @@ final class PtyTerminalView: TerminalView, TerminalViewDelegate, LocalProcessDel
 
     // MARK: TerminalViewDelegate
 
-    func send(source: TerminalView, data: ArraySlice<UInt8>) { process.send(data: data) }
+    func send(source: TerminalView, data: ArraySlice<UInt8>) {
+        guard awaitingRestart else { process.send(data: data); return }
+        if data.contains(13) || data.contains(10) { processDelegate?.restartRequested(source: self) }
+    }
 
     func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
         var size = getWindowSize()

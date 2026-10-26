@@ -342,7 +342,7 @@ struct ActiveRow: View {
                     if session.connected {
                         Button("Disconnect") { session.terminalView?.terminate() }
                     } else {
-                        Button("Reconnect") { session.connected = true; session.generation += 1 }
+                        Button("Reconnect") { store.reconnect(session) }
                     }
                 }
                 Divider()

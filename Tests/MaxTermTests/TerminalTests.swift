@@ -58,6 +58,7 @@ final class TerminalTests: MaxTermTestCase {
             func setTerminalTitle(source: PtyTerminalView, title: String) {}
             func hostCurrentDirectoryUpdate(source: PtyTerminalView, directory: String?) {}
             func processTerminated(source: PtyTerminalView, exitCode: Int32?) { done.fulfill() }
+            func restartRequested(source: PtyTerminalView) {}
         }
         let view = PtyTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
         var scopes: [String] = []
@@ -87,5 +88,41 @@ final class TerminalTests: MaxTermTestCase {
         view.terminate()
         // The tty echoes the line and cat prints it back.
         XCTAssertEqual(text.components(separatedBy: "marker-42").count - 1, 2, "screen: \(text)")
+    }
+
+    /// After the process ends, typing does nothing and Enter runs the command again in the same view,
+    /// keeping the earlier output (a dropped SSH connection reconnects this way).
+    @MainActor func testEnterRestartsEndedProcessInPlace() {
+        final class Probe: PtyTerminalViewDelegate {
+            var ended = 0, restarts = 0
+            func sizeChanged(source: PtyTerminalView, newCols: Int, newRows: Int) {}
+            func setTerminalTitle(source: PtyTerminalView, title: String) {}
+            func hostCurrentDirectoryUpdate(source: PtyTerminalView, directory: String?) {}
+            func processTerminated(source: PtyTerminalView, exitCode: Int32?) { ended += 1; source.offerRestart() }
+            func restartRequested(source: PtyTerminalView) { restarts += 1; source.restartProcess() }
+        }
+        let view = PtyTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
+        let probe = Probe()
+        view.processDelegate = probe
+        view.startProcess(executable: "/bin/echo", args: ["run-marker"], environment: Session(kind: .local).environment,
+                          currentDirectory: nil)
+        func screen() -> String { view.selectAll(); return view.getSelection() ?? "" }
+        func wait(until ok: () -> Bool) {
+            let end = Date().addingTimeInterval(5)
+            while !ok(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        }
+        wait { probe.ended == 1 }
+        XCTAssertTrue(view.awaitingRestart)
+        XCTAssertTrue(screen().contains("Press Enter to reconnect"))
+
+        view.send(txt: "ls")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertEqual(probe.restarts, 0, "other keys do not reconnect")
+
+        view.send(txt: "\r")
+        wait { probe.ended == 2 }
+        XCTAssertEqual(probe.restarts, 1)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertEqual(screen().components(separatedBy: "run-marker").count - 1, 2, "output of both runs is kept")
     }
 }
