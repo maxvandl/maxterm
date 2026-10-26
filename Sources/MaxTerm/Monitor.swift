@@ -1,89 +1,233 @@
-import SwiftUI
-import Charts
+import Foundation
 
-// CPU / memory monitor tab for an SSH host. One long-lived ssh connection runs a loop on the host that
-// prints /proc/stat, /proc/meminfo and /proc/loadavg every 2 seconds (Linux hosts).
+// Host monitor for an SSH session (btop-style tab, see MonitorView.swift).
+// One SSH connection runs a POSIX sh loop on the host that prints /proc, df and ps sections every 2 s;
+// this file parses them and turns consecutive frames into rates, percentages and history.
 
-struct MonitorSample: Identifiable, Equatable {
-    var id: Date { time }
-    let time: Date
-    let cpu: Double          // 0…100
-    let memory: Double       // 0…100
+// MARK: - Raw frames
+
+struct CPUTimes: Equatable {
+    var total: UInt64
+    var idle: UInt64
 }
 
-/// One block of the remote loop's output, between "---" separators.
-struct ProcSnapshot: Equatable {
-    var cpuTotal: UInt64 = 0
-    var cpuIdle: UInt64 = 0
-    var memTotalKB: UInt64 = 0
-    var memAvailableKB: UInt64 = 0
-    var swapTotalKB: UInt64 = 0
-    var swapFreeKB: UInt64 = 0
+struct ProcStat: Equatable {
+    var pid: Int
+    var comm: String
+    var threads: Int
+    var rssPages: UInt64
+    var ticks: UInt64            // utime + stime
+}
+
+struct NetDev: Equatable {
+    var name: String
+    var rx: UInt64
+    var tx: UInt64
+}
+
+struct DiskUsage: Equatable, Identifiable {
+    var id: String { mount }
+    var filesystem: String
+    var mount: String
+    var totalKB: UInt64
+    var usedKB: UInt64
+
+    var fraction: Double { totalKB > 0 ? Double(usedKB) / Double(totalKB) : 0 }
+    /// btop's naming: "/" is "root", other mounts by their last path component.
+    var label: String { mount == "/" ? "root" : (mount as NSString).lastPathComponent }
+}
+
+/// One sampling round of the remote loop.
+struct MonitorFrame: Equatable {
+    var cpus: [CPUTimes] = []                 // [0] = all CPUs, then cpu0, cpu1, …
+    var mem: [String: UInt64] = [:]           // meminfo keys without ":" → kB
     var load: [Double] = []
+    var uptime: Double = 0
+    var net: [NetDev] = []
+    var disks: [DiskUsage] = []
+    var procs: [ProcStat] = []
+    var ps: [Int: (user: String, args: String)]?   // only every 5th round
 
-    var valid: Bool { cpuTotal > 0 && memTotalKB > 0 }
+    static func == (a: MonitorFrame, b: MonitorFrame) -> Bool {
+        a.cpus == b.cpus && a.mem == b.mem && a.load == b.load && a.uptime == b.uptime && a.net == b.net
+            && a.disks == b.disks && a.procs == b.procs && (a.ps == nil) == (b.ps == nil)
+    }
+}
 
-    static func parse(_ block: String) -> ProcSnapshot {
-        var s = ProcSnapshot()
-        for line in block.split(separator: "\n") {
-            let f = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
-            guard let key = f.first else { continue }
-            switch key {
-            case "cpu":
-                // user nice system idle iowait irq softirq steal (guest time is already inside user/nice)
-                let v = f.dropFirst().prefix(8).compactMap { UInt64($0) }
-                guard v.count >= 4 else { continue }
-                s.cpuTotal = v.reduce(0, +)
-                s.cpuIdle = v[3] + (v.count > 4 ? v[4] : 0)
-            case "MemTotal:": s.memTotalKB = f.count > 1 ? UInt64(f[1]) ?? 0 : 0
-            case "MemAvailable:": s.memAvailableKB = f.count > 1 ? UInt64(f[1]) ?? 0 : 0
-            case "SwapTotal:": s.swapTotalKB = f.count > 1 ? UInt64(f[1]) ?? 0 : 0
-            case "SwapFree:": s.swapFreeKB = f.count > 1 ? UInt64(f[1]) ?? 0 : 0
-            default:
-                // /proc/loadavg: "0.52 0.58 0.59 1/389 12345"
-                if f.count >= 3, f[3...].first?.contains("/") == true, let a = Double(f[0]), let b = Double(f[1]), let c = Double(f[2]) {
-                    s.load = [a, b, c]
-                }
+struct HostInfo: Equatable {
+    var model = ""
+    var cores = 0
+    var hostname = ""
+    var ip = ""
+}
+
+enum MonitorParser {
+    static let interval = 2
+
+    /// POSIX sh, sent base64-encoded so no login shell (bash, zsh, fish, csh) can mangle its quoting.
+    static let script = """
+    grep -m1 'model name' /proc/cpuinfo
+    echo "cores $(grep -c '^processor' /proc/cpuinfo)"
+    echo "host $(hostname)"
+    echo "ip $(hostname -I 2>/dev/null | cut -d' ' -f1)"
+    echo @info
+    i=0
+    while :; do
+    echo @stat; grep '^cpu' /proc/stat
+    echo @mem; grep -E '^(MemTotal|MemFree|MemAvailable|Buffers|Cached|SwapTotal|SwapFree):' /proc/meminfo
+    echo @load; cat /proc/loadavg /proc/uptime
+    echo @net; tail -n +3 /proc/net/dev
+    echo @df; df -kP 2>/dev/null | tail -n +2
+    echo @pstat; cat /proc/[0-9]*/stat 2>/dev/null; echo
+    if [ $((i % 5)) -eq 0 ]; then echo @ps; ps -eo pid=,user:16=,args= 2>/dev/null; fi
+    echo @end
+    i=$((i + 1))
+    sleep \(interval)
+    done
+    """
+
+    static var remoteCommand: String {
+        "echo \(Data(script.utf8).base64EncodedString()) | base64 -d | sh"
+    }
+
+    static func parseInfo(_ text: String) -> HostInfo {
+        var info = HostInfo()
+        for line in text.split(separator: "\n").map(String.init) {
+            if line.hasPrefix("model name"), let c = line.firstIndex(of: ":") {
+                info.model = line[line.index(after: c)...].trimmingCharacters(in: .whitespaces)
+            } else if line.hasPrefix("cores ") {
+                info.cores = Int(line.dropFirst(6).trimmingCharacters(in: .whitespaces)) ?? 0
+            } else if line.hasPrefix("host ") {
+                info.hostname = String(line.dropFirst(5))
+            } else if line.hasPrefix("ip ") {
+                info.ip = String(line.dropFirst(3))
             }
         }
-        return s
+        return info
     }
 
-    /// CPU busy percentage between two snapshots.
-    static func cpuPercent(from a: ProcSnapshot, to b: ProcSnapshot) -> Double? {
-        guard b.cpuTotal > a.cpuTotal, b.cpuIdle >= a.cpuIdle else { return nil }
-        let total = Double(b.cpuTotal - a.cpuTotal), idle = Double(b.cpuIdle - a.cpuIdle)
-        return max(0, min(100, (1 - idle / total) * 100))
+    private static let skippedFilesystems: Set<String> = ["tmpfs", "devtmpfs", "udev", "overlay", "squashfs", "none",
+                                                          "efivarfs", "shm", "cgroup", "cgroup2", "proc", "sysfs"]
+
+    /// Parses one frame (the text between "@stat" and "@end").
+    static func parseFrame(_ text: String) -> MonitorFrame {
+        var frame = MonitorFrame()
+        var section = ""
+        var ps: [Int: (user: String, args: String)] = [:]
+        var sawPs = false
+        for raw in text.split(separator: "\n", omittingEmptySubsequences: true) {
+            let line = String(raw)
+            if line.hasPrefix("@") { section = line; if line == "@ps" { sawPs = true }; continue }
+            let f = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
+            switch section {
+            case "@stat":
+                guard let key = f.first, key.hasPrefix("cpu") else { continue }
+                let v = f.dropFirst().prefix(8).compactMap { UInt64($0) }
+                guard v.count >= 4 else { continue }
+                frame.cpus.append(CPUTimes(total: v.reduce(0, +), idle: v[3] + (v.count > 4 ? v[4] : 0)))
+            case "@mem":
+                if f.count >= 2, let kb = UInt64(f[1]) { frame.mem[String(f[0].dropLast())] = kb }
+            case "@load":
+                if f.count >= 4, f[3].contains("/") {
+                    frame.load = f.prefix(3).compactMap { Double($0) }
+                } else if f.count == 2, let up = Double(f[0]) {
+                    frame.uptime = up
+                }
+            case "@net":
+                // "  eth0: 1234 12 0 0 0 0 0 0 5678 …" (rx bytes is field 1, tx bytes field 9)
+                guard let colon = line.firstIndex(of: ":") else { continue }
+                let name = line[..<colon].trimmingCharacters(in: .whitespaces)
+                let v = line[line.index(after: colon)...].split(separator: " ").compactMap { UInt64($0) }
+                if v.count >= 9 { frame.net.append(NetDev(name: name, rx: v[0], tx: v[8])) }
+            case "@df":
+                // Filesystem 1024-blocks Used Available Capacity Mounted-on
+                guard f.count >= 6, let total = UInt64(f[1]), let used = UInt64(f[2]), total > 0 else { continue }
+                let fs = String(f[0]), mount = f[5...].joined(separator: " ")
+                if skippedFilesystems.contains(fs) || mount.hasPrefix("/snap") || mount.hasPrefix("/run")
+                    || mount.hasPrefix("/sys") || mount.hasPrefix("/dev") || mount.hasPrefix("/proc") { continue }
+                frame.disks.append(DiskUsage(filesystem: fs, mount: mount, totalKB: total, usedKB: used))
+            case "@pstat":
+                if let p = parseProcStat(line) { frame.procs.append(p) }
+            case "@ps":
+                guard f.count >= 2, let pid = Int(f[0]) else { continue }
+                ps[pid] = (String(f[1]), f.count > 2 ? f[2...].joined(separator: " ") : "")
+            default: break
+            }
+        }
+        if sawPs { frame.ps = ps }
+        return frame
     }
+
+    /// "/proc/<pid>/stat": "1234 (comm with spaces) S 1 …"; comm may contain ')' so split on the last one.
+    static func parseProcStat(_ line: String) -> ProcStat? {
+        guard let open = line.firstIndex(of: "("), let close = line.lastIndex(of: ")"), open < close,
+              let pid = Int(line[..<open].trimmingCharacters(in: .whitespaces)) else { return nil }
+        let rest = line[line.index(after: close)...].split(separator: " ")
+        // rest[0] = state (field 3); utime = field 14, stime 15, num_threads 20, rss 24.
+        guard rest.count > 21, let ut = UInt64(rest[11]), let st = UInt64(rest[12]),
+              let threads = Int(rest[17]), let rss = UInt64(rest[21]) else { return nil }
+        return ProcStat(pid: pid, comm: String(line[line.index(after: open)..<close]), threads: threads,
+                        rssPages: rss, ticks: ut + st)
+    }
+}
+
+// MARK: - Model
+
+struct ProcRow: Identifiable, Equatable {
+    var id: Int { pid }
+    var pid: Int
+    var program: String
+    var command: String
+    var threads: Int
+    var user: String
+    var memBytes: UInt64
+    var cpu: Double              // percent of one core, like top
 }
 
 @MainActor final class MonitorModel: ObservableObject {
     enum State: Equatable { case connecting, live, stopped(String) }
 
-    @Published private(set) var samples: [MonitorSample] = []
-    @Published private(set) var latest = ProcSnapshot()
-    @Published private(set) var state: State = .connecting
+    static let historyLength = 240            // 8 minutes at 2 s
 
-    static let interval = 2
-    static let window = 150                     // samples kept: 5 minutes at 2 s
-    /// Runs under sh on the host, whatever the login shell is.
-    static let remoteScript = "exec sh -c \"while :; do head -n1 /proc/stat; grep -E '^(MemTotal|MemAvailable|SwapTotal|SwapFree):' /proc/meminfo; cat /proc/loadavg; echo ---; sleep \(interval); done\""
+    @Published private(set) var state: State = .connecting
+    @Published private(set) var info = HostInfo()
+    @Published private(set) var cpuHistory: [Double] = []      // 0…1
+    @Published private(set) var cores: [Double] = []           // 0…1 per core
+    @Published private(set) var cpuTotal: Double = 0
+    @Published private(set) var load: [Double] = []
+    @Published private(set) var uptime: Double = 0
+    @Published private(set) var mem: [String: UInt64] = [:]
+    @Published private(set) var memHistory: [String: [Double]] = [:]   // "used", "available", "cached", "free"
+    @Published private(set) var disks: [DiskUsage] = []
+    @Published private(set) var netName = ""
+    @Published private(set) var rxRate: Double = 0
+    @Published private(set) var txRate: Double = 0
+    @Published private(set) var rxTop: Double = 0
+    @Published private(set) var txTop: Double = 0
+    @Published private(set) var rxTotal: UInt64 = 0
+    @Published private(set) var txTotal: UInt64 = 0
+    @Published private(set) var rxHistory: [Double] = []
+    @Published private(set) var txHistory: [Double] = []
+    @Published private(set) var procs: [ProcRow] = []
+    @Published private(set) var procCount = 0
 
     let target: SSHTarget
     private var process: Process?
     private var buffer = ""
     private var stderrText = ""
-    private var previous: ProcSnapshot?
+    private var gotInfo = false
+    private var previous: MonitorFrame?
+    private var psCache: [Int: (user: String, args: String)] = [:]
 
     init(target: SSHTarget) { self.target = target }
 
     func start() {
         guard process == nil else { return }
         state = .connecting
-        buffer = ""; stderrText = ""; previous = nil
+        buffer = ""; stderrText = ""; gotInfo = false; previous = nil
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-        p.arguments = FilerModel.sshBase + ["-o", "ServerAliveInterval=15", "-T"] + target.sshArgs + [Self.remoteScript]
+        p.arguments = FilerModel.sshBase + ["-o", "ServerAliveInterval=15", "-T"] + target.sshArgs + [MonitorParser.remoteCommand]
         let out = Pipe(), err = Pipe()
         p.standardOutput = out; p.standardError = err; p.standardInput = FileHandle.nullDevice
         out.fileHandleForReading.readabilityHandler = { [weak self] h in
@@ -94,7 +238,7 @@ struct ProcSnapshot: Equatable {
         err.fileHandleForReading.readabilityHandler = { [weak self] h in
             let text = String(decoding: h.availableData, as: UTF8.self)
             guard !text.isEmpty else { return }
-            Task { @MainActor in self?.stderrText += text }
+            Task { @MainActor in self?.stderrText = String(((self?.stderrText ?? "") + text).suffix(4000)) }
         }
         p.terminationHandler = { [weak self] proc in
             out.fileHandleForReading.readabilityHandler = nil
@@ -105,31 +249,86 @@ struct ProcSnapshot: Equatable {
         do { try p.run(); process = p } catch { state = .stopped(error.localizedDescription) }
     }
 
-    func stop() {
-        process?.terminate()
-        process = nil
-    }
-
+    func stop() { process?.terminate(); process = nil }
     func restart() { stop(); start() }
 
-    private func receive(_ text: String) {
+    func receive(_ text: String) {
         buffer += text
-        while let r = buffer.range(of: "---\n") {
+        if !gotInfo, let r = buffer.range(of: "@info\n") {
+            info = MonitorParser.parseInfo(String(buffer[..<r.lowerBound]))
+            buffer.removeSubrange(..<r.upperBound)
+            gotInfo = true
+        }
+        while let r = buffer.range(of: "@end\n") {
             let block = String(buffer[..<r.lowerBound])
             buffer.removeSubrange(..<r.upperBound)
-            ingest(ProcSnapshot.parse(block))
+            ingest(MonitorParser.parseFrame(block))
         }
-        if buffer.count > 64 * 1024 { buffer = "" }          // never grow without bound on odd output
+        if buffer.count > 4 * 1024 * 1024 { buffer = "" }      // never grow without bound on odd output
     }
 
-    func ingest(_ snap: ProcSnapshot, at time: Date = Date()) {
-        guard snap.valid else { return }
-        defer { previous = snap; latest = snap }
-        guard let prev = previous, let cpu = ProcSnapshot.cpuPercent(from: prev, to: snap) else { return }
-        let used = Double(snap.memTotalKB - min(snap.memAvailableKB, snap.memTotalKB))
-        samples.append(MonitorSample(time: time, cpu: cpu, memory: used / Double(snap.memTotalKB) * 100))
-        if samples.count > Self.window { samples.removeFirst(samples.count - Self.window) }
+    func ingest(_ frame: MonitorFrame, interval: Double = Double(MonitorParser.interval)) {
+        guard !frame.cpus.isEmpty else { return }
+        defer { previous = frame }
+        if let ps = frame.ps { psCache = ps }
+        load = frame.load
+        uptime = frame.uptime
+        mem = frame.mem
+        disks = frame.disks.sorted { $0.mount == "/" || ($1.mount != "/" && $0.mount < $1.mount) }
+        guard let prev = previous, prev.cpus.count == frame.cpus.count else { return }
+
+        // CPU
+        func usage(_ a: CPUTimes, _ b: CPUTimes) -> Double {
+            guard b.total > a.total else { return 0 }
+            let idle = Double(b.idle &- a.idle), total = Double(b.total - a.total)
+            return max(0, min(1, 1 - idle / total))
+        }
+        cpuTotal = usage(prev.cpus[0], frame.cpus[0])
+        cores = zip(prev.cpus.dropFirst(), frame.cpus.dropFirst()).map(usage)
+        Self.push(&cpuHistory, cpuTotal)
+
+        // Memory history (fractions of MemTotal)
+        if let total = frame.mem["MemTotal"], total > 0 {
+            let avail = frame.mem["MemAvailable"] ?? 0
+            let cached = (frame.mem["Cached"] ?? 0) + (frame.mem["Buffers"] ?? 0)
+            let values: [String: UInt64] = ["used": total - min(avail, total), "available": avail,
+                                            "cached": cached, "free": frame.mem["MemFree"] ?? 0]
+            for (k, v) in values { Self.push(&memHistory[k, default: []], Double(v) / Double(total)) }
+        }
+
+        // Network: the busiest non-loopback interface
+        let candidates = frame.net.filter { $0.name != "lo" }
+        if let dev = candidates.max(by: { $0.rx + $0.tx < $1.rx + $1.tx }),
+           let old = prev.net.first(where: { $0.name == dev.name }) {
+            netName = dev.name
+            rxRate = Double(dev.rx &- old.rx) / interval
+            txRate = Double(dev.tx &- old.tx) / interval
+            if dev.rx < old.rx { rxRate = 0 }
+            if dev.tx < old.tx { txRate = 0 }
+            rxTop = max(rxTop, rxRate); txTop = max(txTop, txRate)
+            rxTotal = dev.rx; txTotal = dev.tx
+            Self.push(&rxHistory, rxRate); Self.push(&txHistory, txRate)
+        }
+
+        // Processes: CPU% from tick deltas, relative to one core (top's default)
+        let elapsed = Double(frame.cpus[0].total &- prev.cpus[0].total)
+        let coreCount = Double(max(1, frame.cpus.count - 1))
+        let oldTicks = Dictionary(prev.procs.map { ($0.pid, $0.ticks) }, uniquingKeysWith: { a, _ in a })
+        let rows: [ProcRow] = frame.procs.map { p in
+            let delta = oldTicks[p.pid].map { p.ticks >= $0 ? Double(p.ticks - $0) : 0 } ?? 0
+            let cpu = elapsed > 0 ? delta / (elapsed / coreCount) * 100 : 0
+            let ps = psCache[p.pid]
+            return ProcRow(pid: p.pid, program: p.comm, command: ps?.args.isEmpty == false ? ps!.args : "[\(p.comm)]",
+                           threads: p.threads, user: ps?.user ?? "", memBytes: p.rssPages * 4096, cpu: cpu)
+        }
+        procCount = rows.count
+        procs = Array(rows.sorted { $0.cpu != $1.cpu ? $0.cpu > $1.cpu : $0.memBytes > $1.memBytes }.prefix(60))
         state = .live
+    }
+
+    private static func push(_ list: inout [Double], _ value: Double) {
+        list.append(value)
+        if list.count > historyLength { list.removeFirst(list.count - historyLength) }
     }
 
     private func finished(_ code: Int32) {
@@ -145,142 +344,21 @@ struct ProcSnapshot: Equatable {
     }
 }
 
-// MARK: - View
+// MARK: - Formatting (btop-style units)
 
-struct MonitorView: View {
-    let name: String
-    @StateObject private var model: MonitorModel
-    @ObservedObject private var tm = ThemeManager.shared
-
-    /// Validated for the dark surface (dataviz palette slots 1–2, CVD ΔE 26.8).
-    static let cpuColor = Color(red: 0x39 / 255, green: 0x87 / 255, blue: 0xe5 / 255)
-    static let memoryColor = Color(red: 0xd9 / 255, green: 0x59 / 255, blue: 0x26 / 255)
-
-    init(name: String, target: SSHTarget) {
-        self.name = name
-        _model = StateObject(wrappedValue: MonitorModel(target: target))
+enum Units {
+    static func bytes(_ v: Double, short: Bool = false) -> String {
+        let units = short ? ["B", "K", "M", "G", "T"] : ["Byte", "KiB", "MiB", "GiB", "TiB"]
+        var x = v, i = 0
+        while x >= 1024, i < units.count - 1 { x /= 1024; i += 1 }
+        if i == 0 { return "\(Int(x))\(short ? "" : " ")\(units[0])" }
+        return String(format: x >= 100 ? "%.0f%@%@" : "%.1f%@%@", x, short ? "" : " ", units[i])
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            header
-            MetricChart(title: "CPU", unit: "busy", color: Self.cpuColor, samples: model.samples, value: \.cpu,
-                        detail: model.latest.load.isEmpty ? nil
-                            : "load " + model.latest.load.map { String(format: "%.2f", $0) }.joined(separator: " · "))
-            MetricChart(title: "Memory", unit: "used", color: Self.memoryColor, samples: model.samples, value: \.memory,
-                        detail: memoryDetail)
-            Spacer(minLength: 0)
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Color(nsColor: tm.current.background))
-        .onAppear { model.start() }
-        .onDisappear { model.stop() }
-    }
+    static func rate(_ bytesPerSecond: Double) -> String { bytes(bytesPerSecond) + "/s" }
 
-    private var header: some View {
-        HStack(spacing: 10) {
-            Circle().fill(stateColor).frame(width: 8, height: 8)
-            Text(name).font(Theme.font(13)).foregroundStyle(Theme.fg)
-            Text(model.target.destination).font(Theme.font(12)).foregroundStyle(Theme.muted)
-            Spacer()
-            switch model.state {
-            case .connecting: Text("Connecting…").font(Theme.font(12)).foregroundStyle(Theme.muted)
-            case .live: Text("every \(MonitorModel.interval) s · last 5 min").font(Theme.font(12)).foregroundStyle(Theme.muted)
-            case .stopped(let why):
-                Text(why).font(Theme.font(12)).foregroundStyle(Theme.error).lineLimit(2)
-                Button("Reconnect") { model.restart() }
-            }
-        }
-    }
-
-    private var stateColor: Color {
-        switch model.state { case .live: return .green; case .connecting: return Theme.muted; case .stopped: return .red }
-    }
-
-    private var memoryDetail: String? {
-        let s = model.latest
-        guard s.memTotalKB > 0 else { return nil }
-        func gb(_ kb: UInt64) -> String { String(format: "%.1f GB", Double(kb) / 1_048_576) }
-        var parts = ["\(gb(s.memTotalKB - min(s.memAvailableKB, s.memTotalKB))) of \(gb(s.memTotalKB))"]
-        if s.swapTotalKB > 0 { parts.append("swap \(gb(s.swapTotalKB - min(s.swapFreeKB, s.swapTotalKB))) of \(gb(s.swapTotalKB))") }
-        return parts.joined(separator: " · ")
-    }
-}
-
-/// One metric: title, current value as a large number, then a 0–100 % line with a hover readout.
-struct MetricChart: View {
-    let title: String
-    let unit: String
-    let color: Color
-    let samples: [MonitorSample]
-    let value: KeyPath<MonitorSample, Double>
-    let detail: String?
-    @State private var hover: MonitorSample?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(title).font(Theme.font(12)).foregroundStyle(Theme.muted)
-                Text(samples.last.map { "\(Int($0[keyPath: value].rounded()))%" } ?? "–")
-                    .font(Theme.font(26)).foregroundStyle(Theme.fg)
-                Text(unit).font(Theme.font(12)).foregroundStyle(Theme.muted)
-                Spacer()
-                if let detail { Text(detail).font(Theme.font(12)).foregroundStyle(Theme.muted) }
-            }
-            Chart {
-                ForEach(samples) { s in
-                    AreaMark(x: .value("Time", s.time), y: .value(title, s[keyPath: value]))
-                        .foregroundStyle(color.opacity(0.12))
-                        .interpolationMethod(.monotone)
-                    LineMark(x: .value("Time", s.time), y: .value(title, s[keyPath: value]))
-                        .foregroundStyle(color)
-                        .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                        .interpolationMethod(.monotone)
-                }
-                if let h = hover {
-                    RuleMark(x: .value("Time", h.time)).foregroundStyle(Theme.muted.opacity(0.6)).lineStyle(StrokeStyle(lineWidth: 1))
-                    PointMark(x: .value("Time", h.time), y: .value(title, h[keyPath: value]))
-                        .foregroundStyle(color).symbolSize(70)
-                        .annotation(position: .top, alignment: .center, spacing: 6) {
-                            Text("\(Int(h[keyPath: value].rounded()))%  ·  \(h.time.formatted(date: .omitted, time: .standard))")
-                                .font(Theme.font(11)).foregroundStyle(Theme.fg)
-                                .padding(.horizontal, 6).padding(.vertical, 3)
-                                .background(RoundedRectangle(cornerRadius: 4).fill(Theme.tab))
-                        }
-                }
-            }
-            .chartYScale(domain: 0...100)
-            .chartYAxis {
-                AxisMarks(position: .leading, values: [0, 25, 50, 75, 100]) { v in
-                    AxisGridLine().foregroundStyle(Theme.border.opacity(0.5))
-                    AxisValueLabel { Text("\(v.as(Int.self) ?? 0)%").font(Theme.font(10)).foregroundStyle(Theme.muted) }
-                }
-            }
-            .chartXAxis {
-                AxisMarks(values: .stride(by: .minute)) { _ in
-                    AxisGridLine().foregroundStyle(Theme.border.opacity(0.3))
-                    AxisValueLabel(format: .dateTime.hour().minute()).font(Theme.font(10)).foregroundStyle(Theme.muted)
-                }
-            }
-            .chartOverlay { proxy in
-                GeometryReader { geo in
-                    Rectangle().fill(.clear).contentShape(Rectangle())
-                        .onContinuousHover { phase in
-                            switch phase {
-                            case .active(let p):
-                                let plot = geo[proxy.plotAreaFrame]
-                                guard let date: Date = proxy.value(atX: p.x - plot.minX) else { hover = nil; return }
-                                hover = samples.min { abs($0.time.timeIntervalSince(date)) < abs($1.time.timeIntervalSince(date)) }
-                            case .ended: hover = nil
-                            }
-                        }
-                }
-            }
-            .frame(minHeight: 160)
-        }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Theme.bg))
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.border.opacity(0.6)))
+    static func uptime(_ s: Double) -> String {
+        let t = Int(s), d = t / 86400, h = t % 86400 / 3600, m = t % 3600 / 60
+        return d > 0 ? "up \(d)d \(String(format: "%02d:%02d", h, m))" : "up \(String(format: "%02d:%02d", h, m))"
     }
 }
