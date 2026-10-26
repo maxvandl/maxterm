@@ -2,7 +2,7 @@ import XCTest
 import SwiftUI
 @testable import MaxTerm
 
-final class RenderPreview: XCTestCase {
+final class RenderPreview: MaxTermTestCase {
     @MainActor func testRenderBtopPreview() throws {
         guard let out = ProcessInfo.processInfo.environment["PREVIEW_OUT"] else { throw XCTSkip("preview only") }
         let m = MonitorModel(target: SSHTarget(host: "emailengine-01"))

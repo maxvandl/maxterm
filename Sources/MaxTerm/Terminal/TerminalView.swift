@@ -8,8 +8,8 @@ struct SessionTerminalView: NSViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(session: session, onExit: onExit) }
 
-    func makeNSView(context: Context) -> WindTerminalView {
-        let view = WindTerminalView(frame: .zero)
+    func makeNSView(context: Context) -> PtyTerminalView {
+        let view = PtyTerminalView(frame: .zero)
         view.processDelegate = context.coordinator
         view.caretColor = NSColor.systemOrange
         session.terminalView = view
@@ -20,11 +20,11 @@ struct SessionTerminalView: NSViewRepresentable {
         return view
     }
 
-    func updateNSView(_ nsView: WindTerminalView, context: Context) {
+    func updateNSView(_ nsView: PtyTerminalView, context: Context) {
         apply(to: nsView, coordinator: context.coordinator)
     }
 
-    private func apply(to view: WindTerminalView, coordinator: Coordinator) {
+    private func apply(to view: PtyTerminalView, coordinator: Coordinator) {
         let key = "\(tm.current.name)|\(tm.fontSize)|\(tm.highlightOutput)"
         guard coordinator.appliedKey != key else { return }
         coordinator.appliedKey = key
@@ -41,7 +41,7 @@ struct SessionTerminalView: NSViewRepresentable {
         view.highlighter.color = { [t] in t.color(forScope: $0) }
     }
 
-    @MainActor final class Coordinator: NSObject, WindTerminalViewDelegate {
+    @MainActor final class Coordinator: NSObject, PtyTerminalViewDelegate {
         let session: Session
         let onExit: () -> Void
         var appliedKey = ""
@@ -50,18 +50,18 @@ struct SessionTerminalView: NSViewRepresentable {
             self.onExit = onExit
         }
 
-        func sizeChanged(source: WindTerminalView, newCols: Int, newRows: Int) {
+        func sizeChanged(source: PtyTerminalView, newCols: Int, newRows: Int) {
             session.size = (newRows, newCols)
         }
-        func setTerminalTitle(source: WindTerminalView, title: String) {
+        func setTerminalTitle(source: PtyTerminalView, title: String) {
             // Only local shells may retitle their tab: a remote host could otherwise make its tab look
-            // like another server (WindTerm keeps window.autoAdjustTabTitle off by default).
+            // like another server.
             if session.isLocal, !title.isEmpty { session.title = String(title.prefix(200)) }
         }
-        func hostCurrentDirectoryUpdate(source: WindTerminalView, directory: String?) {
+        func hostCurrentDirectoryUpdate(source: PtyTerminalView, directory: String?) {
             session.cwd = directory.flatMap { URL(string: $0)?.path } ?? directory
         }
-        func processTerminated(source: WindTerminalView, exitCode: Int32?) {
+        func processTerminated(source: PtyTerminalView, exitCode: Int32?) {
             // A finished local shell closes its tab; a dropped SSH connection stays for reconnect.
             if session.isLocal { onExit() } else { session.connected = false }
         }

@@ -2,9 +2,8 @@ import SwiftUI
 import AppKit
 import SwiftTerm
 
-// WindTerm's terminal search (Text.Find / FindNext / FindPrevious / Find*Selection in wind.actions):
-// an incremental find field with Match Case, Match Whole Word and Use Regular Expression switches,
-// a "%1 of %2" counter, a wrap indicator, and a deeppink border when nothing matches.
+// Find in terminal output: an incremental find field with Match Case, Match Whole Word and
+// Use Regular Expression switches, an "N of M" counter, a wrap indicator, and a pink border when nothing matches.
 // Matching and selection are done by SwiftTerm; this file adds the counter and the bar.
 
 enum SearchMatcher {
@@ -49,7 +48,7 @@ enum SearchMatcher {
         return index.map { "\($0 + 1) of \(total)" } ?? "\(total)"
     }
 
-    private var view: WindTerminalView? { store?.current?.terminalView }
+    private var view: PtyTerminalView? { store?.current?.terminalView }
 
     func show() {
         if let sel = view?.getSelection(), !sel.isEmpty, !sel.contains("\n") { term = sel }
@@ -78,7 +77,7 @@ enum SearchMatcher {
     func next() { step(forward: true) }
     func previous() { step(forward: false) }
 
-    /// Find Next/Previous Selection: search for the selected text (WindTerm's Ctrl+F3 / Ctrl+Shift+F3).
+    /// Find Next/Previous Selection: search for the selected text (⌘F3 / ⇧⌘F3).
     func findSelection(forward: Bool) {
         guard let sel = view?.getSelection(), !sel.isEmpty else { return }
         term = sel; matchCase = false; wholeWord = false; useRegex = false
@@ -99,7 +98,7 @@ enum SearchMatcher {
 
     /// SwiftTerm keeps its buffer internal, so the text comes from a select-all copy taken right after
     /// `clearSearch()` (search restarts from the top anyway). Counted once per term/option change.
-    private func recount(_ view: WindTerminalView) {
+    private func recount(_ view: PtyTerminalView) {
         guard SearchMatcher.regex(term, options) != nil else { total = 0; return }
         view.selectAll()
         let text = view.getSelection() ?? ""
@@ -108,8 +107,8 @@ enum SearchMatcher {
     }
 }
 
-/// ⌃F opens the find bar, as WindTerm's `<Meta+F>` → Text.Find (Qt's Meta is the Control key on macOS).
-/// A local monitor runs before the terminal view, which would otherwise send ^F (forward-char) to the shell.
+/// ⌃F opens the find bar. A local monitor runs before the terminal view, which would otherwise send
+/// ^F (forward-char) to the shell.
 struct FindKeyMonitor: NSViewRepresentable {
     let action: () -> Void
 
@@ -150,7 +149,7 @@ struct SearchBarHost: View {
     }
 }
 
-// MARK: - Find bar (WindTerm SearchPane look: Qt line edit with switch buttons inside)
+// MARK: - Find bar (line edit with toggle buttons inside)
 
 struct SearchBar: View {
     @ObservedObject var model: SearchModel

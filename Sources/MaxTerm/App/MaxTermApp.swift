@@ -29,8 +29,7 @@ struct MaxTermApp: App {
                 .frame(minWidth: 900, minHeight: 520)
                 .onAppear { if store.sessions.isEmpty { store.open(.local) } }
         }
-        // Shortcuts follow WindTerm's wind.keymaps with Qt's macOS mapping (Ctrl = ⌘, Alt = ⌥),
-        // except bare ⌥-letter chords, which the shell needs for Meta.
+        // Bare ⌥-letter chords are left alone: the shell needs them for Meta.
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("New Session") { store.open(.local) }.keyboardShortcut("t", modifiers: .command)

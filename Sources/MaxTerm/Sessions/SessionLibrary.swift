@@ -11,7 +11,7 @@ struct SSHTarget: Codable, Hashable {
     var destination: String { user.map { "\($0)@\(host)" } ?? host }
 
     /// ssh options, then `--` and the destination. The `--` matters: a host or user from the address bar,
-    /// sessions.json, a WindTerm import or ~/.ssh/config that starts with "-" (e.g. "-oProxyCommand=…")
+    /// sessions.json or ~/.ssh/config that starts with "-" (e.g. "-oProxyCommand=…")
     /// would otherwise be read as an ssh option and could run a local command.
     var sshArgs: [String] {
         if viaAlias { return ["--", host] }
@@ -122,48 +122,5 @@ extension SessionLibrary {
             if let i = items.firstIndex(where: { $0.id == s.id }) { items[i] = s } else { items.append(s) }
         }
         save()
-    }
-}
-
-/// Reads WindTerm's session bookmarks (`<profile>/terminal/user.sessions`, a JSON array).
-/// Only SSH entries are imported; saved credentials (`session.autoLogin`) are deliberately ignored.
-enum WindTermImport {
-    /// Newest `~/.wind/profiles/*/terminal/user.sessions` (profiles.config "path": "~").
-    static var defaultFile: URL? {
-        let profiles = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".wind/profiles")
-        let dirs = (try? FileManager.default.contentsOfDirectory(at: profiles, includingPropertiesForKeys: nil)) ?? []
-        let files = dirs.map { $0.appendingPathComponent("terminal/user.sessions") }
-            .filter { FileManager.default.fileExists(atPath: $0.path) }
-        func mtime(_ u: URL) -> Date {
-            ((try? FileManager.default.attributesOfItem(atPath: u.path))?[.modificationDate] as? Date) ?? .distantPast
-        }
-        return files.max { mtime($0) < mtime($1) }
-    }
-
-    static func parse(_ data: Data) -> [SavedSession] {
-        guard let entries = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return [] }
-        return entries.compactMap { e in
-            guard (e["session.protocol"] as? String)?.uppercased() == "SSH",
-                  let host = e["session.target"] as? String, !host.isEmpty else { return nil }
-            let port = (e["session.port"] as? Int).flatMap { $0 == 22 ? nil : $0 }
-            var key = (e["ssh.identityFilePath.macos"] as? String) ?? (e["ssh.identityFilePath"] as? String)
-            if let k = key, k.hasPrefix("Users/") { key = "/" + k }          // WindTerm sometimes drops the leading slash
-            let target = SSHTarget(host: host, user: e["session.user"] as? String, port: port, identityFile: key)
-            return SavedSession(id: (e["session.uuid"] as? String).flatMap(UUID.init(uuidString:)) ?? UUID(),
-                                name: (e["session.label"] as? String) ?? host,
-                                group: (e["session.group"] as? String) ?? "WindTerm",
-                                target: target)
-        }
-    }
-
-    /// Imports into `library`; returns the number of sessions read, or nil when no file was found.
-    @discardableResult
-    static func run(into library: SessionLibrary, from file: URL? = defaultFile) -> Int? {
-        guard let file, let data = try? Data(contentsOf: file) else { return nil }
-        // WindTerm writes a UTF-8 BOM, which JSONSerialization rejects.
-        let body = data.starts(with: [0xEF, 0xBB, 0xBF]) ? data.dropFirst(3) : data
-        let sessions = parse(Data(body))
-        library.merge(sessions)
-        return sessions.count
     }
 }

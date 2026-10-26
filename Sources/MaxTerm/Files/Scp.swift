@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-/// Opens a two-panel SCP window: local files on the left, the session's remote files on the right.
+/// Identifies a two-panel SCP tab: local files on the left, the session's remote files on the right.
 struct ScpRequest: Codable, Hashable {
     var name: String
     var target: SSHTarget
@@ -243,61 +243,4 @@ struct ScpPanel: View {
             } else { selection = [e.name] }
         })
     }
-}
-
-/// Keeps a window's AppKit appearance in step with the theme, so sheets, alerts and menus stay readable.
-struct ThemedWindow: NSViewRepresentable {
-    @ObservedObject private var tm = ThemeManager.shared
-    func makeNSView(context: Context) -> NSView { NSView() }
-    func updateNSView(_ nsView: NSView, context: Context) {
-        let appearance = NSAppearance(named: Theme.isDark ? .darkAqua : .aqua)
-        DispatchQueue.main.async { nsView.window?.appearance = appearance }
-    }
-}
-
-/// Progress of the running scp: current file, its percentage, rate and ETA, plus the overall bar.
-struct TransferBar: View {
-    @ObservedObject var transfer: ScpTransfer
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 10) {
-                Text(transfer.title).foregroundStyle(Theme.fg).lineLimit(1).truncationMode(.middle)
-                Spacer()
-                if let overall = transfer.overall {
-                    Text("\(Int(overall * 100))%  ·  \(size(transfer.doneBytes + transfer.currentBytes)) of \(size(transfer.totalBytes!))")
-                        .foregroundStyle(Theme.muted)
-                }
-                Button("Cancel") { transfer.cancel() }.buttonStyle(.plain).foregroundStyle(Theme.error)
-            }
-            bar(transfer.overall ?? Double(transfer.filePercent) / 100, color: Theme.focus)
-            HStack(spacing: 10) {
-                Text(transfer.file.isEmpty ? "Connecting…" : transfer.file)
-                    .foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)
-                Spacer()
-                if !transfer.file.isEmpty {
-                    Text("\(transfer.filePercent)%").foregroundStyle(Theme.fg)
-                    if !transfer.rate.isEmpty { Text(transfer.rate).foregroundStyle(Theme.muted) }
-                    if !transfer.eta.isEmpty { Text("ETA " + transfer.eta).foregroundStyle(Theme.muted) }
-                    Text("\(transfer.filesDone) done").foregroundStyle(Theme.muted)
-                }
-            }
-            if transfer.overall != nil { bar(Double(transfer.filePercent) / 100, color: Theme.muted) }
-        }
-        .font(Theme.font(11))
-        .padding(.horizontal, 10).padding(.vertical, 6)
-    }
-
-    private func bar(_ value: Double, color: Color) -> some View {
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Rectangle().fill(Theme.hover)
-                Rectangle().fill(color).frame(width: geo.size.width * max(0, min(1, value)))
-            }
-        }
-        .frame(height: 4)
-        .animation(.linear(duration: 0.2), value: value)
-    }
-
-    private func size(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .binary) }
 }

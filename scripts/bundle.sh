@@ -1,5 +1,6 @@
 #!/bin/zsh
-# Builds dist/MaxTerm.app: release binary, AppIcon.icns, Info.plist, SwiftPM resource bundles, ad-hoc signature.
+# Builds dist/MaxTerm.app: release binary, AppIcon.icns, Packaging/Info.plist, SwiftPM resource bundles,
+# ad-hoc signature with the hardened runtime.
 # Usage: scripts/bundle.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -24,26 +25,10 @@ for s in 16 32 128 256 512; do
 done
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 
-cat > "$APP/Contents/Info.plist" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleName</key><string>MaxTerm</string>
-  <key>CFBundleDisplayName</key><string>MaxTerm</string>
-  <key>CFBundleIdentifier</key><string>app.maxterm.MaxTerm</string>
-  <key>CFBundleExecutable</key><string>MaxTerm</string>
-  <key>CFBundleIconFile</key><string>AppIcon</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.0</string>
-  <key>CFBundleVersion</key><string>1</string>
-  <key>LSMinimumSystemVersion</key><string>13.0</string>
-  <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
-  <key>NSHighResolutionCapable</key><true/>
-  <key>NSPrincipalClass</key><string>NSApplication</string>
-</dict>
-</plist>
-PLIST
+# Info.plist with the version filled in (VERSION env var, default: latest git tag or 0.1.0).
+VERSION="${VERSION:-$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//' || true)}"
+VERSION="${VERSION:-0.1.0}"
+sed "s/\$(VERSION)/$VERSION/" Packaging/Info.plist > "$APP/Contents/Info.plist"
 
 # Hardened runtime: ignores DYLD_* injection and enforces library validation (no entitlements needed).
 codesign --force --deep --options runtime --sign - "$APP"

@@ -22,7 +22,7 @@ final class Session: Identifiable, ObservableObject {
     @Published var generation = 0
     @Published var cwd: String?
     @Published var size: (rows: Int, cols: Int) = (24, 80)
-    weak var terminalView: WindTerminalView?
+    weak var terminalView: PtyTerminalView?
 
     init(kind: SessionKind, name: String? = nil) {
         self.kind = kind
@@ -74,7 +74,7 @@ final class Session: Identifiable, ObservableObject {
     }
 }
 
-/// Dock panes. WindTerm's default layout: Session + Shell in the left dock, Filer in the right dock.
+/// Dock panes: Session, Shell and Active in the left dock, Filer in the right dock.
 /// The left dock also has "Active": the open tabs with their connection state.
 enum DockPane: String, CaseIterable { case session = "Session", shell = "Shell", active = "Active", filer = "Filer" }
 
@@ -97,10 +97,6 @@ enum DockPane: String, CaseIterable { case session = "Session", shell = "Shell",
 
     init() {
         search.store = self
-        // First launch: bring over WindTerm's SSH bookmarks (Session > Import WindTerm Sessions repeats it).
-        if Settings.shared.bool(.windtermImported) != true, WindTermImport.run(into: library) != nil {
-            Settings.shared.set(.windtermImported, true)
-        }
     }
 
     var current: Session? { sessions.first { $0.id == selection } }

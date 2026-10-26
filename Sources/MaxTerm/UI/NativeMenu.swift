@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-/// One entry of an in-window menu (WindTerm's "Kit" menus from terminal/configs/menu.config).
+/// One entry of an in-window menu.
 struct MItem {
     var title = ""
     var key = ""                                   // shown only, e.g. "⌘F"; real shortcuts live in App commands
@@ -83,8 +83,7 @@ private struct AnchorView: NSViewRepresentable {
     private final class FlippedView: NSView { override var isFlipped: Bool { true } }
 }
 
-/// A label that opens a native menu on click, styled like WindTerm's QMenuBar item
-/// (`QMenuBar::item:selected { background-color: #007acc }`).
+/// A label that opens a native menu on click, highlighted in the focus blue while hovered or open.
 struct MenuLabel<Label: View>: View {
     let items: () -> [MItem]
     var highlight = true

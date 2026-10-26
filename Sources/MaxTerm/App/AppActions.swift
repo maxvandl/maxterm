@@ -4,19 +4,19 @@ import LocalAuthentication
 import SwiftTerm
 import UniformTypeIdentifiers
 
-/// application.searchEngines from global/wind.config.
+/// Engines for Search > Search Online ({q} is the selected text).
 let searchEngines: [(name: String, url: String)] = [
     ("Google", "https://google.com/search?q={q}"),
     ("Bing", "https://bing.com/search?q={q}"),
     ("Github", "https://github.com/search?q={q}"),
-    ("Stackoverflow", "https://stackoverflow.com/search?q={q}"),   // WindTerm's config uses plain http
+    ("Stackoverflow", "https://stackoverflow.com/search?q={q}"),
 ]
 
-/// Actions named after WindTerm's wind.actions ids; used by the in-window menu bar and the macOS menu.
+/// Actions used by the in-window menu bar and the macOS menu.
 extension SessionStore {
     /// The terminal of the current tab, or nil while the screen is locked, so menu actions (copy, paste,
     /// save selection, search online) can't reach session content from under the lock.
-    private var view: WindTerminalView? { locked ? nil : current?.terminalView }
+    private var view: PtyTerminalView? { locked ? nil : current?.terminalView }
 
     func copyText() { if let v = view { v.copy(v) } }
     func pasteText() { if let v = view { v.paste(v) } }
@@ -96,7 +96,7 @@ extension SessionStore {
         }
     }
 
-    // MARK: Menus (terminal/configs/menu.config "Kit"); only actions this port implements are listed.
+    // MARK: Menus (in-window menu bar); only implemented actions are listed.
 
     var openRecentItems: [MItem] {
         var items: [MItem] = [.item("Local Shell") { self.open(.local) }]
@@ -133,9 +133,6 @@ extension SessionStore {
                 .sep,
                 .item("Open Session...", "⌥⌘O", self.gotoSession),
                 .sub("Open Recent", self.openRecentItems),
-                .item("Import WindTerm Sessions", enabled: WindTermImport.defaultFile != nil) {
-                    WindTermImport.run(into: self.library)
-                },
                 .sep,
                 .item("Save Selection As...", enabled: has, self.saveSelectionAs),
                 .sep,
