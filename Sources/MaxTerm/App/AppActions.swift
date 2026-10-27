@@ -253,6 +253,9 @@ extension SessionStore {
                 .item("Syntax Highlight", checked: ThemeManager.shared.highlightOutput) {
                     ThemeManager.shared.highlightOutput.toggle()
                 },
+                .item("GPU Rendering", checked: ThemeManager.shared.gpuRendering) {
+                    ThemeManager.shared.gpuRendering.toggle()
+                },
                 .item("Always On Top", checked: self.alwaysOnTop, self.toggleAlwaysOnTop),
                 .sep,
                 .item("Lock Screen", "⌥⌘L") { self.lock() },

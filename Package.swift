@@ -5,7 +5,8 @@ let package = Package(
     name: "MaxTerm",
     platforms: [.macOS(.v13)],
     dependencies: [
-        .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", from: "1.2.0"),
+        // Exact: PtyTerminalView reaches SwiftTerm's internal Terminal by reflection (see `engine`).
+        .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", exact: "1.99.1"),
     ],
     targets: [
         .executableTarget(

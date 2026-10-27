@@ -210,6 +210,11 @@ final class ThemeManager: ObservableObject {
         if fontSize == 0 { fontSize = current.fontSize }
     }
 
+    /// Mode > GPU Rendering: draw terminals with Metal instead of CoreGraphics.
+    @Published var gpuRendering: Bool = Settings.shared.bool(.gpuRendering) ?? true {
+        didSet { Settings.shared.set(.gpuRendering, gpuRendering) }
+    }
+
     /// Picks up themes, fonts and settings written by an import.
     func reload() {
         Settings.shared.reload()

@@ -26,30 +26,8 @@ final class TerminalTests: MaxTermTestCase {
         XCTAssertEqual(tagged("plain words"), "plain words")
     }
 
-    func testHighlighterStream() {
-        let h = OutputHighlighter()
-        h.color = { _ in .red }
-        func run(_ s: String) -> String { String(decoding: h.process(ArraySlice(Array(s.utf8))), as: UTF8.self) }
-        XCTAssertTrue(run("error\r\n").contains("\u{1b}[38;2;"))
-        // Program-colored text is left alone until the color is reset.
-        XCTAssertEqual(run("\u{1b}[31merror"), "\u{1b}[31merror")
-        XCTAssertTrue(run("\u{1b}[0m error").contains("\u{1b}[38;2;"))
-        // Alternate screen (vim/top) disables highlighting.
-        XCTAssertEqual(run("\u{1b}[?1049herror"), "\u{1b}[?1049herror")
-        XCTAssertTrue(run("\u{1b}[?1049l error").contains("\u{1b}[38;2;"))
-        // An escape sequence split across chunks is passed through intact.
-        XCTAssertEqual(run("\u{1b}[3"), "")
-        XCTAssertEqual(run("2mtext"), "\u{1b}[32mtext")
-        _ = run("\u{1b}[0m")
-        // A UTF-8 character split across chunks survives.
-        let bytes = Array("я".utf8)
-        XCTAssertEqual(h.process(ArraySlice([bytes[0]])), [])
-        XCTAssertEqual(String(decoding: h.process(ArraySlice([bytes[1]])), as: UTF8.self), "я")
-        h.enabled = false
-        XCTAssertEqual(run("error"), "error")
-    }
 
-    /// End to end: a real pty process's output reaches the terminal through the highlighter.
+    /// End to end: a real pty process's output reaches the terminal and the highlighter colors it.
     @MainActor func testProcessOutputPassesThroughHighlighter() {
         final class Probe: PtyTerminalViewDelegate {
             let done: XCTestExpectation
@@ -124,5 +102,130 @@ final class TerminalTests: MaxTermTestCase {
         XCTAssertEqual(probe.restarts, 1)
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
         XCTAssertEqual(screen().components(separatedBy: "run-marker").count - 1, 2, "output of both runs is kept")
+    }
+
+    /// The one-scan-per-rule tokenizer gives exactly the tokens of searching every rule from every position.
+    func testSpansMatchReferenceTokenizer() {
+        func reference(_ text: String) -> [String] {
+            let rules = OutputLexer.rules, length = (text as NSString).length
+            var next = [NSTextCheckingResult?](repeating: nil, count: rules.count)
+            var searched = [Int](repeating: -1, count: rules.count)
+            var out: [String] = [], pos = 0
+            while pos < length {
+                var best: Int?
+                for (i, rule) in rules.enumerated() {
+                    if searched[i] < 0 || (next[i].map { $0.range.location < pos } ?? false) {
+                        next[i] = rule.regex.firstMatch(in: text, options: [.withoutAnchoringBounds],
+                                                        range: NSRange(location: pos, length: length - pos))
+                        searched[i] = pos
+                    }
+                    guard let m = next[i], m.range.length > 0 else { continue }
+                    if best == nil || m.range.location < next[best!]!.range.location { best = i }
+                }
+                guard let b = best, let m = next[b] else { break }
+                out.append("\(b):\(m.range.location):\(m.range.length)")
+                pos = NSMaxRange(m.range)
+            }
+            return out
+        }
+        func fast(_ text: String) -> [String] {
+            // Rebuild match-level tokens from spans: compare the covered ranges instead.
+            OutputLexer.spans(in: text).map { "\($0.range.location):\($0.range.length):\($0.scope)" }
+        }
+        func referenceSpans(_ text: String) -> [String] {
+            // Same span expansion as OutputLexer, driven by the reference matches.
+            let ns = text as NSString
+            return reference(text).flatMap { tok -> [String] in
+                let p = tok.split(separator: ":").map { Int($0)! }
+                let rule = OutputLexer.rules[p[0]], range = NSRange(location: p[1], length: p[2])
+                if rule.perChar {
+                    return ns.substring(with: range).enumerated().map { k, ch in
+                        "\(range.location + k):1:\(OutputLexer.permissionScope(ch, first: k == 0))"
+                    }
+                }
+                let m = rule.regex.firstMatch(in: text, options: [.withoutAnchoringBounds], range: NSRange(location: range.location, length: ns.length - range.location))!
+                var cursor = range.location, r: [String] = []
+                let groups = rule.captures.keys.sorted().compactMap { g -> (NSRange, String)? in
+                    let gr = m.range(at: g); return gr.location == NSNotFound || gr.length == 0 ? nil : (gr, rule.captures[g]!)
+                }.sorted { $0.0.location < $1.0.location }
+                for (gr, scope) in groups where gr.location >= cursor {
+                    if gr.location > cursor { r.append("\(cursor):\(gr.location - cursor):\(rule.scope)") }
+                    r.append("\(gr.location):\(gr.length):\(scope)"); cursor = NSMaxRange(gr)
+                }
+                if cursor < NSMaxRange(range) { r.append("\(cursor):\(NSMaxRange(range) - cursor):\(rule.scope)") }
+                return r
+            }
+        }
+        var samples = [
+            "drwxr-xr-x  2 root root 4096 Oct 27 10:39 /var/log --color=auto [-h] (ok) \"quoted 'x'\" 10.0.0.1 fe80::1 aa:bb:cc:dd:ee:ff",
+            "2026-10-27T06:39:30 GMT error: cannot connect: connection refused, failed=3 warn 12:30 PM 0x1f 3.14e+10 50%",
+            "a=b; c|d && e || f > g < h $HOME *.txt ?? 'unterminated",
+            "Не удалось: ошибка 42 — success ✓ 192.168.1.256 1234abcd 20261027T063930Z 27/10/2026",
+        ]
+        var rng = SystemRandomNumberGenerator()
+        let pieces = ["error", " ", "--opt=val", "10.0.0.", "1", "'", "\"", ":", "-", "drwxr-xr-x ", "ab:cd:", "::", "2026-10-", "27", "x", "ok", "not ", "can ", "(", "]", "é", "\r\n", "%", "0x", "ff"]
+        for _ in 0..<300 {
+            samples.append((0..<Int.random(in: 1...30, using: &rng)).map { _ in pieces.randomElement(using: &rng)! }.joined())
+        }
+        for s in samples { XCTAssertEqual(fast(s), referenceSpans(s), s) }
+    }
+
+    // MARK: Viewport highlighting
+
+    @MainActor private func screenView() -> (NSWindow, PtyTerminalView) {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 300), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        let view = PtyTerminalView(frame: window.contentView!.bounds)
+        view.highlighter.color = { $0 == "token.error-token" ? .red : $0 == "markup.heading" ? .green : nil }
+        window.contentView!.addSubview(view)
+        return (window, view)
+    }
+
+    /// Foreground of each cell of a visible row, as "." for the default and "c" for any other color.
+    @MainActor private func colors(_ view: PtyTerminalView, row: Int, count: Int) -> String {
+        guard let t = view.engine else { return "" }
+        return t.terminalLock.withLock {
+            (0..<count).map { t.getCharData(col: $0, row: row)?.attribute.fg == .defaultColor ? "." : "c" }.joined()
+        }
+    }
+
+    @MainActor func testViewportHighlighterReachesTerminal() {
+        let (_, view) = screenView()
+        XCTAssertNotNil(view.engine, "SwiftTerm's TerminalView.terminal moved; update PtyTerminalView.engine")
+    }
+
+    @MainActor func testViewportHighlighterColorsOnlyPlainText() {
+        let (_, view) = screenView()
+        view.feed(text: "an error at 10.0.0.1\r\n\u{1b}[31merror\u{1b}[0m and error\r\n")
+        view.highlightNow()
+        XCTAssertEqual(colors(view, row: 0, count: 20), "...ccccc....cccccccc")
+        // A program's own red stays as it is; plain text on the same row is still highlighted.
+        XCTAssertEqual(colors(view, row: 1, count: 15), "ccccc.....ccccc")
+        let red = view.engine!.terminalLock.withLock { view.engine!.getCharData(col: 0, row: 1)!.attribute.fg }
+        XCTAssertEqual(red, .ansi256(code: 1))
+    }
+
+    @MainActor func testViewportHighlighterRestoresEditedRows() {
+        let (_, view) = screenView()
+        view.feed(text: "error")
+        view.highlightNow()
+        XCTAssertEqual(colors(view, row: 0, count: 6), "ccccc.")
+        view.feed(text: "s\u{8}\u{8}\u{1b}[K")                  // "errors", then erase back to "erro"
+        view.highlightNow()
+        XCTAssertEqual(colors(view, row: 0, count: 6), "......", "no longer a keyword")
+        view.highlighter.enabled = false
+        view.feed(text: "\r\nerror")
+        view.highlightNow()
+        XCTAssertEqual(colors(view, row: 1, count: 5), ".....")
+    }
+
+    @MainActor func testViewportHighlighterSkipsAlternateScreen() {
+        let (_, view) = screenView()
+        view.feed(text: "\u{1b}[?1049herror")
+        view.highlightNow()
+        XCTAssertEqual(colors(view, row: 0, count: 5), ".....")
+        view.feed(text: "\u{1b}[?1049l\r\nerror")
+        view.highlightNow()
+        XCTAssertEqual(colors(view, row: 1, count: 5), "ccccc")
     }
 }

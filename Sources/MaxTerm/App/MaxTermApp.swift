@@ -85,6 +85,7 @@ struct MaxTermApp: App {
             CommandMenu("Mode") {
                 Button("Focus Mode") { store.focusMode.toggle() }.keyboardShortcut(.return, modifiers: .option)
                 Button("Syntax Highlight") { ThemeManager.shared.highlightOutput.toggle() }
+                Button("GPU Rendering") { ThemeManager.shared.gpuRendering.toggle() }
                 Button("Always On Top") { store.toggleAlwaysOnTop() }
                 Divider()
                 Button("Lock Screen") { store.lock() }.keyboardShortcut("l", modifiers: [.command, .option])

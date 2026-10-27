@@ -25,7 +25,7 @@ struct SessionTerminalView: NSViewRepresentable {
     }
 
     private func apply(to view: PtyTerminalView, coordinator: Coordinator) {
-        let key = "\(tm.current.name)|\(tm.fontSize)|\(tm.highlightOutput)"
+        let key = "\(tm.current.name)|\(tm.fontSize)|\(tm.highlightOutput)|\(tm.gpuRendering)"
         guard coordinator.appliedKey != key else { return }
         coordinator.appliedKey = key
         let t = tm.current
@@ -38,7 +38,9 @@ struct SessionTerminalView: NSViewRepresentable {
         })
         view.font = tm.terminalFont()
         view.highlighter.enabled = tm.highlightOutput
+        view.wantsMetal = tm.gpuRendering
         view.highlighter.color = { [t] in t.color(forScope: $0) }
+        view.scheduleHighlight()
     }
 
     @MainActor final class Coordinator: NSObject, PtyTerminalViewDelegate {

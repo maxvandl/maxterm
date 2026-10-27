@@ -11,7 +11,9 @@ A native macOS terminal and SSH client written in Swift (SwiftUI + AppKit) on to
 - `~/.ssh/config` host aliases work in the address bar and in Open Recent
 - Find in terminal output (⌃F / ⌘F): match case, whole word, regex, "N of M" counter
 - Output syntax highlighting: errors, warnings, IP and MAC addresses, dates, numbers, quoted strings, options,
-  file permissions
+  file permissions. It is a layer over the visible rows (output reaches the emulator unchanged), so large outputs
+  are not slowed down
+- GPU (Metal) rendering, switchable in Mode > GPU Rendering
 - Two-panel SCP tab (local ↔ remote) with transfer progress, new folder and delete
 - Host monitor tab for Linux hosts in the style of btop: CPU graph and per-core meters, memory, disks,
   network rates and a process table, sampled every 2 s over one SSH connection
@@ -213,7 +215,7 @@ Colors are `#RRGGBB`, `#AARRGGBB` or a basic color name.
 Sources/MaxTerm/
   App/        app entry point, menu actions, configuration (~/.maxterm) and its import/export
   Sessions/   session model and store, saved sessions and groups, ~/.ssh/config
-  Terminal/   pty terminal view, output highlighter, find
+  Terminal/   pty terminal view, viewport highlighter and its lexer, find
   Files/      file listing, SCP tab, transfer progress
   Monitor/    host monitor model and view
   MCP/        Model Context Protocol server (`MaxTerm mcp`) and session tools
@@ -226,6 +228,8 @@ Casks/                Homebrew cask (updated by the release workflow)
 scripts/              bundle.sh, dmg.sh, make-icon.swift, update-cask.sh
 .github/              CI, release and secret-scan workflows, Dependabot
 ```
+
+Terminal throughput (300k lines through a real pty): `MAXTERM_BENCH=1 swift test -c release --filter TerminalBenchmark`.
 
 To render the monitor tab with synthetic data: `PREVIEW_OUT=/tmp/monitor.png swift test --filter RenderPreview`.
 

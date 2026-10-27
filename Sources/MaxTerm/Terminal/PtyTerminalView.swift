@@ -11,11 +11,11 @@ import SwiftTerm
     func restartRequested(source: PtyTerminalView)
 }
 
-/// A terminal view that owns its pty process and passes the output through `OutputHighlighter`.
-/// SwiftTerm's LocalProcessTerminalView feeds process output straight to its renderer through an
-/// internal adapter, so there is no hook there; this view uses the public LocalProcess + feed() instead.
+/// A terminal view that owns its pty process (public LocalProcess + feed()) and highlights its output with a
+/// `ViewportHighlighter` layer over the parsed screen. Output bytes reach the emulator unchanged.
 final class PtyTerminalView: TerminalView, TerminalViewDelegate, LocalProcessDelegate {
-    let highlighter = OutputHighlighter()
+    let highlighter = ViewportHighlighter()
+    private var highlightScheduled = false
     weak var processDelegate: PtyTerminalViewDelegate?
     private(set) var process: LocalProcess!
     private var launch: (executable: String, args: [String], environment: [String]?, currentDirectory: String?)?
@@ -57,11 +57,60 @@ final class PtyTerminalView: TerminalView, TerminalViewDelegate, LocalProcessDel
 
     func terminate() { process.terminate() }
 
+    // MARK: Highlighting
+
+    /// SwiftTerm 2 keeps its `Terminal` internal (the view's `terminal` property). The highlighter needs the
+    /// parsed rows, so the object is looked up once by reflection; everything done with it afterwards is public
+    /// API under the terminal's own lock. SwiftTerm is pinned to an exact version and
+    /// `testViewportHighlighterReachesTerminal` fails if the property ever moves.
+    private(set) lazy var engine: Terminal? = {
+        var mirror: Mirror? = Mirror(reflecting: self)
+        while let m = mirror {
+            for child in m.children where child.label == "terminal" {
+                if let t = child.value as? Terminal { return t }
+            }
+            mirror = m.superclassMirror
+        }
+        return nil
+    }()
+
+    /// Coalesces highlight passes to at most one per 30 ms, however many output chunks arrive.
+    func scheduleHighlight() {
+        guard !highlightScheduled else { return }
+        highlightScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in
+            guard let self else { return }
+            self.highlightScheduled = false
+            self.highlightNow()
+        }
+    }
+
+    func highlightNow() {
+        guard let engine else { return }
+        if highlighter.pass(engine) { feed(byteArray: []) }      // an empty feed wakes the renderer
+    }
+
+    /// Metal draws each cell as a GPU quad from a glyph atlas, which keeps fast output and large windows smooth.
+    /// It can only be set up once the view is in a window; when Metal is unavailable CoreGraphics stays.
+    var wantsMetal = true {
+        didSet { if wantsMetal != oldValue { applyRenderer() } }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyRenderer()
+    }
+
+    private func applyRenderer() {
+        guard window != nil, wantsMetal != isUsingMetalRenderer else { return }
+        do { try setUseMetal(wantsMetal) } catch { wantsMetal = false }
+    }
+
     // MARK: LocalProcessDelegate (delivered on the main queue)
 
     func dataReceived(slice: ArraySlice<UInt8>) {
-        let bytes = highlighter.process(slice)
-        if !bytes.isEmpty { feed(byteArray: bytes[...]) }
+        feed(byteArray: slice)
+        scheduleHighlight()
     }
 
     func processTerminated(_ source: LocalProcess, exitCode: Int32?) {
@@ -85,6 +134,7 @@ final class PtyTerminalView: TerminalView, TerminalViewDelegate, LocalProcessDel
         var size = getWindowSize()
         _ = process.updateWindowSize(&size)
         processDelegate?.sizeChanged(source: self, newCols: newCols, newRows: newRows)
+        scheduleHighlight()
     }
 
     func setTerminalTitle(source: TerminalView, title: String) {
@@ -95,7 +145,7 @@ final class PtyTerminalView: TerminalView, TerminalViewDelegate, LocalProcessDel
         processDelegate?.hostCurrentDirectoryUpdate(source: self, directory: directory)
     }
 
-    func scrolled(source: TerminalView, position: Double) {}
+    func scrolled(source: TerminalView, position: Double) { scheduleHighlight() }
     func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
 
     /// OSC 52 write: programs (vim, tmux) may set the clipboard; capped so output can't flood it.

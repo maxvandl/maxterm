@@ -38,7 +38,7 @@ final class Settings {
     static let shared = Settings()
 
     enum Key: String, CaseIterable {
-        case theme, fontSize, highlightOutput, recentAddresses
+        case theme, fontSize, highlightOutput, gpuRendering, recentAddresses
     }
 
     private var values: [String: Any] = [:]

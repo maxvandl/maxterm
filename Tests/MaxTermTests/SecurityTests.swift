@@ -17,13 +17,6 @@ final class SecurityTests: MaxTermTestCase {
         XCTAssertNil(PtyTerminalView.safeLinkURL("/etc/passwd"))
     }
 
-    func testUnterminatedEscapeDoesNotSwallowOutput() {
-        let h = OutputHighlighter()
-        var input = Array("\u{1b}]0;".utf8)
-        input += [UInt8](repeating: UInt8(ascii: "a"), count: OutputHighlighter.maxPending + 10)
-        XCTAssertEqual(h.process(input[...]).count, input.count, "passed through instead of buffered forever")
-        XCTAssertEqual(String(decoding: h.process(Array("next".utf8)[...]), as: UTF8.self), "next")
-    }
 
     func testHostsCannotInjectSshOptions() {
         XCTAssertNil(SSHTarget.parse("-oProxyCommand=touch /tmp/pwned", aliases: []))
