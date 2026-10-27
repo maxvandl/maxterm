@@ -60,6 +60,10 @@ final class Session: Identifiable, ObservableObject {
         }
     }
 
+    /// Without keepalives a connection that died silently (network change, sleep) leaves ssh waiting forever,
+    /// so the tab looks frozen; with them ssh exits after about a minute and Enter reconnects.
+    static let keepAlive = ["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"]
+
     /// Executable and arguments used to start the session's pty process.
     var command: (path: String, args: [String]) {
         switch kind {
@@ -68,7 +72,7 @@ final class Session: Identifiable, ObservableObject {
         case .shell(let path):
             return (path, ["-l"])
         case .ssh(let target):
-            return ("/usr/bin/ssh", target.sshArgs)
+            return ("/usr/bin/ssh", Self.keepAlive + target.sshArgs)
         case .scp, .monitor:
             return ("/usr/bin/true", [])          // never started: these tabs show their own views, not a terminal
         }
@@ -81,7 +85,9 @@ enum DockPane: String, CaseIterable { case session = "Session", shell = "Shell",
 
 @MainActor final class SessionStore: ObservableObject {
     @Published var sessions: [Session] = []
-    @Published var selection: Session.ID?
+    @Published var selection: Session.ID? {
+        didSet { if selection != oldValue { focusTerminal() } }
+    }
     @Published var hosts: [SSHHost] = SSHConfig.load()
     @Published var showLeftDock = true
     @Published var leftPane: DockPane = .session
@@ -102,6 +108,20 @@ enum DockPane: String, CaseIterable { case session = "Session", shell = "Shell",
     }
 
     var current: Session? { sessions.first { $0.id == selection } }
+
+    /// Gives the selected tab's terminal the keyboard. Hidden tabs stay alive in the window, so without this
+    /// keys could keep going to a hidden terminal or the sidebar filter and the visible tab looks frozen.
+    /// A new tab's view is created on the next layout pass, hence the short retries.
+    func focusTerminal(attempt: Int = 0) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? 0 : 0.1)) { [weak self] in
+            guard let self, !self.locked, let session = self.current else { return }
+            if let v = session.terminalView, let w = v.window {
+                if w.firstResponder !== v { w.makeFirstResponder(v) }
+            } else if attempt < 10 {
+                self.focusTerminal(attempt: attempt + 1)
+            }
+        }
+    }
 
     /// Re-publishes each open session's `connected` flag so views listing sessions (status dots) refresh.
     private var connectionWatchers: [UUID: AnyCancellable] = [:]

@@ -71,4 +71,11 @@ final class SessionTests: MaxTermTestCase {
         lib.removeGroup("staging")                                        // removes subgroups too
         XCTAssertEqual(lib.emptyGroups, [])
     }
+
+    /// Interactive ssh gets keepalives, so a silently dropped connection ends and can be reconnected with Enter.
+    func testSSHTabUsesKeepAlive() {
+        let cmd = Session(kind: .ssh(SSHTarget(host: "h", user: "u"))).command
+        XCTAssertEqual(cmd.path, "/usr/bin/ssh")
+        XCTAssertEqual(cmd.args, ["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4", "--", "u@h"])
+    }
 }
