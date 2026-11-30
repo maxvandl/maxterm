@@ -92,6 +92,13 @@ enum DockPane: String, CaseIterable { case session = "Session", shell = "Shell",
     @Published var showLeftDock = true
     @Published var leftPane: DockPane = .session
     @Published var showRightDock = false
+    /// Dock widths, dragged at the dock's inner edge (`DockResizer`) and kept in settings.json.
+    @Published var leftDockWidth: CGFloat = DockResizer.clamp(Settings.shared.double(.leftDockWidth) ?? 290) {
+        didSet { Settings.shared.set(.leftDockWidth, Double(leftDockWidth)) }
+    }
+    @Published var rightDockWidth: CGFloat = DockResizer.clamp(Settings.shared.double(.rightDockWidth) ?? 280) {
+        didSet { Settings.shared.set(.rightDockWidth, Double(rightDockWidth)) }
+    }
     @Published var showMenuBar = true
     @Published var showStatusBar = true
     /// Mode > Focus Mode (Alt+Enter): only the tab bar and the terminal stay visible.
@@ -109,9 +116,9 @@ enum DockPane: String, CaseIterable { case session = "Session", shell = "Shell",
 
     var current: Session? { sessions.first { $0.id == selection } }
 
-    /// Gives the selected tab's terminal the keyboard. Hidden tabs stay alive in the window, so without this
-    /// keys could keep going to a hidden terminal or the sidebar filter and the visible tab looks frozen.
-    /// A new tab's view is created on the next layout pass, hence the short retries.
+    /// Gives the selected tab's terminal the keyboard, which otherwise could stay with the sidebar filter or an
+    /// SCP panel and the visible tab looks frozen. A new tab's view is created, and a background tab's terminal
+    /// put back into the window, on the next layout pass, hence the short retries.
     func focusTerminal(attempt: Int = 0) {
         DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? 0 : 0.1)) { [weak self] in
             guard let self, !self.locked, let session = self.current else { return }

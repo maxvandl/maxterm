@@ -15,8 +15,8 @@ struct ContentView: View {
             if full && store.showMenuBar { MenuBarView() }
             HStack(spacing: 0) {
                 if full && store.showLeftDock {
-                    LeftDock().frame(width: 290)
-                    VLine()
+                    LeftDock().frame(width: store.leftDockWidth)
+                    DockResizer(width: $store.leftDockWidth, edge: .leading)
                 }
                 VStack(spacing: 0) {
                     TabBar()
@@ -34,8 +34,8 @@ struct ContentView: View {
                     .background(Color(nsColor: tm.current.background))
                 }
                 if full && store.showRightDock {
-                    VLine()
-                    RightDock().frame(width: 280)
+                    DockResizer(width: $store.rightDockWidth, edge: .trailing)
+                    RightDock().frame(width: store.rightDockWidth)
                 }
             }
             if full && store.showStatusBar { StatusBar() }
@@ -51,6 +51,32 @@ struct ContentView: View {
 
 struct VLine: View {
     var body: some View { Rectangle().fill(Theme.border).frame(width: 1) }
+}
+
+/// The 1 px line between a dock and the terminal, with a 6 px drag strip over it that resizes the dock.
+/// `edge` is the dock's side of the window, so dragging toward the terminal widens either dock.
+struct DockResizer: View {
+    @Binding var width: CGFloat
+    let edge: HorizontalEdge
+    @State private var startWidth: CGFloat?
+
+    static let range: ClosedRange<CGFloat> = 160...640
+    static func clamp(_ w: Double) -> CGFloat { min(max(CGFloat(w), range.lowerBound), range.upperBound) }
+
+    var body: some View {
+        VLine()
+            .frame(width: 6)   // hit area; the line stays 1 px
+            .contentShape(Rectangle())
+            .onHover { $0 ? NSCursor.resizeLeftRight.push() : NSCursor.pop() }
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { g in
+                    let start = startWidth ?? width
+                    startWidth = start
+                    let delta = edge == .leading ? g.translation.width : -g.translation.width
+                    width = Self.clamp(start + delta)
+                }
+                .onEnded { _ in startWidth = nil })
+    }
 }
 
 struct HLine: View {

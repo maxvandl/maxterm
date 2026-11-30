@@ -79,3 +79,33 @@ final class SessionTests: MaxTermTestCase {
         XCTAssertEqual(cmd.args, ["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4", "--", "u@h"])
     }
 }
+
+final class DockWidthTests: MaxTermTestCase {
+    func testDockWidthIsClampedAndPersisted() {
+        XCTAssertEqual(DockResizer.clamp(10), DockResizer.range.lowerBound)
+        XCTAssertEqual(DockResizer.clamp(5000), DockResizer.range.upperBound)
+        XCTAssertEqual(DockResizer.clamp(300), 300)
+        let saved = Settings.shared.double(.leftDockWidth)
+        defer { Settings.shared.set(.leftDockWidth, saved) }
+        Settings.shared.set(.leftDockWidth, 333.0)
+        Settings.shared.reload()
+        XCTAssertEqual(Settings.shared.double(.leftDockWidth), 333)
+    }
+}
+
+final class CloneSessionTests: MaxTermTestCase {
+    func testCloneGetsFreshIdAndFreeName() {
+        let library = SessionLibrary()
+        let group = "clone-tests-\(UUID().uuidString)"
+        let original = SavedSession(name: "web", group: group, target: SSHTarget(host: "10.0.0.1", user: "root"))
+        library.upsert(original)
+        let first = library.clone(original)
+        XCTAssertNotEqual(first.id, original.id)
+        XCTAssertEqual(first.name, "web copy")
+        XCTAssertEqual(first.group, group)
+        XCTAssertEqual(first.target, original.target)
+        library.upsert(first)
+        XCTAssertEqual(library.clone(original).name, "web copy 2")
+        library.remove(original); library.remove(first)
+    }
+}

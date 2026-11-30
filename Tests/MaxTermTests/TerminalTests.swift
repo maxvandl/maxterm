@@ -194,6 +194,37 @@ final class TerminalTests: MaxTermTestCase {
         XCTAssertNotNil(view.engine, "SwiftTerm's TerminalView.terminal moved; update PtyTerminalView.engine")
     }
 
+    /// A background tab's terminal leaves the window with Metal off, so it holds no drawables, and keeps running.
+    @MainActor func testBackgroundTerminalLeavesWindowWithoutMetal() {
+        let (window, view) = screenView()
+        view.removeFromSuperview()
+        let container = TerminalContainerView(terminal: view)
+        container.frame = window.contentView!.bounds
+        window.contentView!.addSubview(container)
+        view.startProcess(executable: "/bin/cat", args: [], environment: ["TERM=xterm"], currentDirectory: nil)
+
+        container.setActive(true, metal: true)
+        XCTAssertTrue(container.isTerminalAttached)
+        XCTAssertNotNil(view.window)
+        let hadMetal = view.isUsingMetalRenderer                 // false where Metal is unavailable (CI)
+
+        container.setActive(false, metal: true)
+        XCTAssertFalse(container.isTerminalAttached)
+        XCTAssertNil(view.window)
+        if hadMetal {
+            let gone = expectation(description: "metal released")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { gone.fulfill() }
+            wait(for: [gone], timeout: 2)
+            XCTAssertFalse(view.isUsingMetalRenderer)
+        }
+        XCTAssertNotNil(view.process, "the process outlives the tab being in the background")
+
+        container.setActive(true, metal: false)
+        XCTAssertTrue(container.isTerminalAttached)
+        XCTAssertEqual(view.frame.size, container.bounds.size)
+        view.terminate()
+    }
+
     @MainActor func testViewportHighlighterColorsOnlyPlainText() {
         let (_, view) = screenView()
         view.feed(text: "an error at 10.0.0.1\r\n\u{1b}[31merror\u{1b}[0m and error\r\n")

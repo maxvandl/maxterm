@@ -165,6 +165,15 @@ final class SessionLibrary: ObservableObject {
 
     func remove(_ s: SavedSession) { items.removeAll { $0.id == s.id }; save() }
 
+    /// A copy of `s` with a new id and a name that is free in its group ("web copy", "web copy 2", ...).
+    func clone(_ s: SavedSession) -> SavedSession {
+        let taken = Set(items.filter { $0.group == s.group }.map(\.name))
+        var name = s.name + " copy"
+        var n = 2
+        while taken.contains(name) { name = "\(s.name) copy \(n)"; n += 1 }
+        return SavedSession(name: name, group: s.group, target: s.target)
+    }
+
     /// Adds imported sessions and groups. Merging updates sessions with the same id (or the same group and name)
     /// and keeps the rest; replacing makes the imported sessions and groups the whole library.
     func importSessions(_ sessions: [SavedSession], groups: [String], replace: Bool)

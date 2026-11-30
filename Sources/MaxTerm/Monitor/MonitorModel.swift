@@ -227,7 +227,7 @@ struct ProcRow: Identifiable, Equatable {
         buffer = ""; stderrText = ""; gotInfo = false; previous = nil
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-        p.arguments = FilerModel.sshBase + ["-o", "ServerAliveInterval=15", "-T"] + target.sshArgs + [MonitorParser.remoteCommand]
+        p.arguments = FilerModel.sshBase + ["-T"] + target.sshArgs + [MonitorParser.remoteCommand]
         let out = Pipe(), err = Pipe()
         p.standardOutput = out; p.standardError = err; p.standardInput = FileHandle.nullDevice
         out.fileHandleForReading.readabilityHandler = { [weak self] h in

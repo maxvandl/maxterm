@@ -1,31 +1,68 @@
 import SwiftUI
 import SwiftTerm
 
+/// Hosts one session's terminal. Only the active tab's terminal is in the view hierarchy: a background terminal
+/// is detached from the window with Metal turned off first, so it holds no drawables (three full-window
+/// surfaces, about 16 MB each on a Retina display) and no glyph atlas. The container keeps the terminal, and
+/// with it the process and the scrollback, alive while the tab is in the background.
+final class TerminalContainerView: NSView {
+    let terminal: PtyTerminalView
+
+    init(terminal: PtyTerminalView) {
+        self.terminal = terminal
+        super.init(frame: .zero)
+        terminal.autoresizingMask = [.width, .height]
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    var isTerminalAttached: Bool { terminal.superview === self }
+
+    /// Puts the terminal on screen and lets `wantsMetal` take effect; or takes it off screen after turning
+    /// Metal off while it still has a window, which is what frees the renderer.
+    func setActive(_ active: Bool, metal: Bool) {
+        if active {
+            if !isTerminalAttached {
+                terminal.frame = bounds
+                addSubview(terminal)
+            }
+            terminal.wantsMetal = metal
+        } else {
+            terminal.wantsMetal = false
+            if isTerminalAttached { terminal.removeFromSuperview() }
+        }
+    }
+}
+
 struct SessionTerminalView: NSViewRepresentable {
     let session: Session
+    var active: Bool
     var onExit: () -> Void
     @ObservedObject private var tm = ThemeManager.shared
 
     func makeCoordinator() -> Coordinator { Coordinator(session: session, onExit: onExit) }
 
-    func makeNSView(context: Context) -> PtyTerminalView {
+    func makeNSView(context: Context) -> TerminalContainerView {
         let view = PtyTerminalView(frame: .zero)
         view.processDelegate = context.coordinator
         view.caretColor = NSColor.systemOrange
         session.terminalView = view
-        apply(to: view, coordinator: context.coordinator)
+        let container = TerminalContainerView(terminal: view)
+        apply(to: container, coordinator: context.coordinator)
         let cmd = session.command
         view.startProcess(executable: cmd.path, args: cmd.args, environment: session.environment,
                           currentDirectory: session.isLocal ? NSHomeDirectory() : nil)
-        return view
+        return container
     }
 
-    func updateNSView(_ nsView: PtyTerminalView, context: Context) {
+    func updateNSView(_ nsView: TerminalContainerView, context: Context) {
         apply(to: nsView, coordinator: context.coordinator)
     }
 
-    private func apply(to view: PtyTerminalView, coordinator: Coordinator) {
-        let key = "\(tm.current.name)|\(tm.fontSize)|\(tm.highlightOutput)|\(tm.gpuRendering)"
+    private func apply(to container: TerminalContainerView, coordinator: Coordinator) {
+        let view = container.terminal
+        let key = "\(tm.current.name)|\(tm.fontSize)|\(tm.highlightOutput)|\(tm.gpuRendering)|\(active)"
         guard coordinator.appliedKey != key else { return }
         coordinator.appliedKey = key
         let t = tm.current
@@ -38,8 +75,8 @@ struct SessionTerminalView: NSViewRepresentable {
         })
         view.font = tm.terminalFont()
         view.highlighter.enabled = tm.highlightOutput
-        view.wantsMetal = tm.gpuRendering
         view.highlighter.color = { [t] in t.color(forScope: $0) }
+        container.setActive(active, metal: tm.gpuRendering)
         view.scheduleHighlight()
     }
 
@@ -85,7 +122,7 @@ struct TerminalHost: View {
         } else if case .monitor(let target) = session.kind {
             MonitorView(name: session.title, target: target)
         } else {
-            SessionTerminalView(session: session, onExit: onExit).id(session.generation)
+            SessionTerminalView(session: session, active: active, onExit: onExit).id(session.generation)
         }
     }
 }

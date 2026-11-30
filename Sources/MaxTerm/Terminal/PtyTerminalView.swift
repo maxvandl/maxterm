@@ -25,7 +25,7 @@ final class PtyTerminalView: TerminalView, TerminalViewDelegate, LocalProcessDel
     override init(frame: CGRect) {
         super.init(frame: frame)
         terminalDelegate = self
-        process = LocalProcess(delegate: self, dispatchQueue: .main)
+        process = LocalProcess(delegate: self, dispatchQueue: .main, directDelivery: true)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -47,7 +47,7 @@ final class PtyTerminalView: TerminalView, TerminalViewDelegate, LocalProcessDel
         guard let launch else { return }
         if process.running { process.terminate() }
         awaitingRestart = false
-        process = LocalProcess(delegate: self, dispatchQueue: .main)
+        process = LocalProcess(delegate: self, dispatchQueue: .main, directDelivery: true)
         feed(text: "\r\n")
         process.startProcess(executable: launch.executable, args: launch.args,
                              environment: launch.environment, currentDirectory: launch.currentDirectory)
@@ -102,15 +102,23 @@ final class PtyTerminalView: TerminalView, TerminalViewDelegate, LocalProcessDel
     }
 
     private func applyRenderer() {
-        guard window != nil, wantsMetal != isUsingMetalRenderer else { return }
-        do { try setUseMetal(wantsMetal) } catch { wantsMetal = false }
+        guard wantsMetal != isUsingMetalRenderer else { return }
+        guard !wantsMetal || window != nil else { return }     // turning Metal off needs no window
+        do {
+            try setUseMetal(wantsMetal)
+        } catch MetalError.rendererBusy {
+            // A frame is in flight; the renderer is released once it lands.
+            DispatchQueue.main.async { [weak self] in self?.applyRenderer() }
+        } catch {
+            wantsMetal = false
+        }
     }
 
-    // MARK: LocalProcessDelegate (delivered on the main queue)
+    // MARK: LocalProcessDelegate. Bytes arrive on the pty parse thread (directDelivery), lifecycle events on main.
 
     func dataReceived(slice: ArraySlice<UInt8>) {
-        feed(byteArray: slice)
-        scheduleHighlight()
+        feed(byteArray: slice)                                   // thread-safe: parses off the main thread
+        DispatchQueue.main.async { [weak self] in self?.scheduleHighlight() }
     }
 
     func processTerminated(_ source: LocalProcess, exitCode: Int32?) {

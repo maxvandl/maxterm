@@ -31,6 +31,12 @@ enum AppPaths {
     static var settings: URL { home.appendingPathComponent("settings.json") }
     static var themes: URL { home.appendingPathComponent("themes") }
     static var fonts: URL { home.appendingPathComponent("fonts") }
+    /// ssh ControlMaster sockets; 0700 like `home`, so no other user can attach to an open connection.
+    static let sockets: URL = {
+        let url = home.appendingPathComponent("sockets")
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        return url
+    }()
 }
 
 /// Settings persisted as pretty-printed JSON in `~/.maxterm/settings.json`.
@@ -38,7 +44,7 @@ final class Settings {
     static let shared = Settings()
 
     enum Key: String, CaseIterable {
-        case theme, fontSize, highlightOutput, gpuRendering, recentAddresses
+        case theme, fontSize, highlightOutput, gpuRendering, recentAddresses, leftDockWidth, rightDockWidth
     }
 
     private var values: [String: Any] = [:]

@@ -1,4 +1,5 @@
 import XCTest
+import AppKit
 @testable import MaxTerm
 
 final class ScpTests: MaxTermTestCase {
@@ -33,6 +34,13 @@ final class ScpTests: MaxTermTestCase {
     }
 
     /// The pty pipeline end to end, with a stand-in for scp that prints progress like OpenSSH does.
+    func testSshMultiplexOptionsFitTheSocketPathLimit() {
+        XCTAssertEqual(FilerModel.multiplexOptions(socketDir: URL(fileURLWithPath: "/tmp/mt")),
+                       ["-o", "ControlMaster=auto", "-o", "ControlPath=/tmp/mt/%C", "-o", "ControlPersist=60"])
+        let deep = URL(fileURLWithPath: "/" + String(repeating: "x", count: 64))
+        XCTAssertEqual(FilerModel.multiplexOptions(socketDir: deep), [], "ssh would fail with ControlPath too long")
+    }
+
     @MainActor func testScpTransferProgressPipeline() async throws {
         let script = FileManager.default.temporaryDirectory.appendingPathComponent("fake-scp-\(UUID().uuidString).sh")
         try """
@@ -60,5 +68,47 @@ final class ScpTests: MaxTermTestCase {
         let e = await t.run([], title: "x", totalBytes: nil, executable: fail.path)
         XCTAssertEqual(e.code, 1)
         XCTAssertEqual(e.output, "scp: /root/x: No such file or directory")
+    }
+}
+
+final class ScpKeyTests: MaxTermTestCase {
+    func testCursorMovesAndClamps() {
+        let names = ["..", "a", "b", "c"]
+        XCTAssertEqual(ScpKey.target(in: names, from: nil, step: 1), "..")
+        XCTAssertEqual(ScpKey.target(in: names, from: nil, step: -1), "c")
+        XCTAssertEqual(ScpKey.target(in: names, from: "a", step: 1), "b")
+        XCTAssertEqual(ScpKey.target(in: names, from: "a", step: -1), "..")
+        XCTAssertEqual(ScpKey.target(in: names, from: "..", step: -1), "..")
+        XCTAssertEqual(ScpKey.target(in: names, from: "c", step: 1), "c")
+        XCTAssertEqual(ScpKey.target(in: names, from: "a", step: ScpKey.page), "c")
+        XCTAssertEqual(ScpKey.target(in: names, from: "a", step: .max), "c")
+        XCTAssertEqual(ScpKey.target(in: names, from: "c", step: .min), "..")
+        XCTAssertEqual(ScpKey.target(in: names, from: "gone", step: 1), "..")
+        XCTAssertNil(ScpKey.target(in: [], from: nil, step: 1))
+    }
+
+    func testKeysDecode() {
+        func key(_ code: UInt16, _ mods: NSEvent.ModifierFlags = []) -> ScpKey? {
+            ScpKey(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods, timestamp: 0, windowNumber: 0,
+                                    context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false,
+                                    keyCode: code)!)
+        }
+        XCTAssertEqual(key(125), .move(step: 1, extend: false))
+        XCTAssertEqual(key(126, .shift), .move(step: -1, extend: true))
+        XCTAssertEqual(key(125, .command), .move(step: .max, extend: false))
+        XCTAssertEqual(key(36), .open)
+        XCTAssertEqual(key(51), .up)
+        XCTAssertEqual(key(49), .toggle)
+        XCTAssertEqual(key(48), .switchPanel)
+        XCTAssertNil(key(51, .command))   // ⌘⌫ is not ours
+        XCTAssertNil(key(0))              // "a"
+    }
+}
+
+final class ClickGestureTests: MaxTermTestCase {
+    func testSmallMovementStillCounts() {
+        XCTAssertTrue(ClickGesture.isClick(.zero))
+        XCTAssertTrue(ClickGesture.isClick(CGSize(width: 3, height: -4)))
+        XCTAssertFalse(ClickGesture.isClick(CGSize(width: 0, height: 30)))
     }
 }

@@ -122,15 +122,18 @@ struct TreeRow: View {
             }
             .frame(width: 10)
             Image(systemName: icon).font(.system(size: 12)).foregroundStyle(iconColor).frame(width: 16)
-            Text(title).font(Theme.font(12)).foregroundStyle(Theme.fg).lineLimit(1).truncationMode(.middle)
+            // The name wins over the address: it keeps its full width and only the subtitle shrinks.
+            Text(title).font(Theme.font(12)).foregroundStyle(Theme.fg).lineLimit(1).truncationMode(.tail)
+                .layoutPriority(1)
             if let subtitle {
-                Text(subtitle).font(Theme.font(11)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)
+                Text(subtitle).font(Theme.font(11)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.tail)
             }
             Spacer(minLength: 0)
         }
         .padding(.leading, 4 + CGFloat(depth) * 16).frame(height: 22)
         .background(selected ? Theme.tab : (hover ? Theme.hover : .clear))
         .contentShape(Rectangle())
+        .help(subtitle.map { "\(title)  \($0)" } ?? title)
         .onHover { hover = $0 }
     }
 }
@@ -203,6 +206,7 @@ struct SessionPane: View {
                             Button("Open SCP (Two Panels)") { store.open(.scp(s.target), name: s.name) }
                             Button("Open CPU/Memory Monitor") { store.open(.monitor(s.target), name: s.name) }
                             Button("Edit...") { editing = s }
+                            Button("Clone...") { editing = library.clone(s) }
                             Button("Delete", role: .destructive) { library.remove(s) }
                         }
                 }

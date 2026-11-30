@@ -39,7 +39,16 @@ func shellQuote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", w
 
     private(set) var target: SSHTarget?
     private var configuredFor: String?
-    static let sshBase = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8"]
+    static let sshBase = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8"] + Session.keepAlive
+        + multiplexOptions(socketDir: AppPaths.sockets)
+
+    /// One ssh master per host, reused by every ssh/scp call for 60 s after the last one, so a click in the SCP
+    /// panel does not pay a full handshake. Empty when the socket path would not fit sun_path (103 bytes).
+    nonisolated static func multiplexOptions(socketDir: URL) -> [String] {
+        let path = socketDir.appendingPathComponent("%C").path
+        guard path.utf8.count + 38 <= 103 else { return [] }      // %C expands to a 40-char hash
+        return ["-o", "ControlMaster=auto", "-o", "ControlPath=\(path)", "-o", "ControlPersist=60"]
+    }
 
     func configure(for session: Session?) {
         let key = session.map { $0.id.uuidString } ?? "none"

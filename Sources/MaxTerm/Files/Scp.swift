@@ -104,6 +104,9 @@ struct ScpView: View {
     @StateObject private var transfer = ScpTransfer()
     @State private var localSel: Set<String> = []
     @State private var remoteSel: Set<String> = []
+    /// Keyboard cursor per panel: the row that arrow keys move and Enter opens.
+    @State private var localCursor: String?
+    @State private var remoteCursor: String?
     @State private var activeRemote = true
     @State private var newFolder: String?
     @State private var confirmDelete = false
@@ -116,10 +119,11 @@ struct ScpView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                ScpPanel(title: "Local", model: local, selection: $localSel, active: !activeRemote) { activeRemote = false }
+                ScpPanel(title: "Local", model: local, selection: $localSel, cursor: $localCursor,
+                         active: !activeRemote) { activeRemote = false }
                 VLine()
                 ScpPanel(title: request.name + "  ·  " + request.target.destination, model: remote,
-                         selection: $remoteSel, active: activeRemote) { activeRemote = true }
+                         selection: $remoteSel, cursor: $remoteCursor, active: activeRemote) { activeRemote = true }
             }
             HLine()
             if transfer.running { TransferBar(transfer: transfer); HLine() }
@@ -138,6 +142,7 @@ struct ScpView: View {
             .padding(.horizontal, 10).frame(height: 30)
         }
         .background(Theme.bg)
+        .background(ScpKeyMonitor(enabled: isVisibleTab, handler: handleKey))
         .onAppear {
             local.configure(target: nil, path: NSHomeDirectory())
             remote.configure(target: request.target, path: "")
@@ -162,6 +167,38 @@ struct ScpView: View {
         }
     }
 
+    /// Keyboard navigation in the active panel; returns false for keys it does not handle.
+    private func handleKey(_ event: NSEvent) -> Bool {
+        guard let key = ScpKey(event) else { return false }
+        let model = active
+        let names = [".."] + model.entries.map(\.name)
+        var cursor = activeRemote ? remoteCursor : localCursor
+        var selection = activeRemote ? remoteSel : localSel
+        defer {
+            if activeRemote { remoteCursor = cursor; remoteSel = selection } else { localCursor = cursor; localSel = selection }
+        }
+        switch key {
+        case .switchPanel:
+            activeRemote.toggle()
+        case .move(let step, let extend):
+            guard let next = ScpKey.target(in: names, from: cursor, step: step) else { return true }
+            cursor = next
+            if next == ".." { if !extend { selection = [] } }
+            else if extend { selection.insert(next) } else { selection = [next] }
+        case .toggle:
+            guard let c = cursor, c != ".." else { return true }
+            if selection.contains(c) { selection.remove(c) } else { selection.insert(c) }
+        case .open:
+            guard let c = cursor else { return true }
+            selection = []; cursor = nil
+            if c == ".." { model.up() } else if let e = model.entries.first(where: { $0.name == c }) { model.open(e) }
+        case .up:
+            selection = []; cursor = nil
+            model.up()
+        }
+        return true
+    }
+
     private func button(_ title: String, key: Int?, enabled: Bool = true, _ action: @escaping () -> Void) -> some View {
         let b = Button(title, action: action).buttonStyle(.plain).font(Theme.font(12))
             .foregroundStyle(enabled ? Theme.fg : Theme.placeholder).disabled(!enabled)
@@ -175,6 +212,7 @@ struct ScpPanel: View {
     let title: String
     @ObservedObject var model: FilerModel
     @Binding var selection: Set<String>
+    @Binding var cursor: String?
     let active: Bool
     let activate: () -> Void
     @State private var pathText = ""
@@ -201,17 +239,20 @@ struct ScpPanel: View {
             }
             .font(Theme.font(11)).foregroundStyle(Theme.muted).padding(.horizontal, 10).frame(height: 20)
             HLine()
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    row(FileEntry(name: "..", isDir: true, size: 0, modified: ""))
-                    ForEach(model.entries) { row($0) }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        row(FileEntry(name: "..", isDir: true, size: 0, modified: "")).id("..")
+                        ForEach(model.entries) { row($0).id($0.name) }
+                    }
                 }
+                .onChange(of: cursor) { if let c = $0 { proxy.scrollTo(c) } }
             }
         }
         .overlay(Rectangle().stroke(active ? Theme.focus : .clear, lineWidth: 1))
         .contentShape(Rectangle())
-        .simultaneousGesture(TapGesture().onEnded(activate))
-        .onChange(of: model.path) { pathText = $0 }
+        .simultaneousGesture(ClickGesture.make { _ in activate() })
+        .onChange(of: model.path) { pathText = $0; cursor = nil }
     }
 
     private func row(_ e: FileEntry) -> some View {
@@ -230,17 +271,106 @@ struct ScpPanel: View {
         .font(Theme.font(12)).foregroundStyle(Theme.fg)
         .padding(.horizontal, 10).frame(height: 22)
         .background(isSel ? (active ? Theme.focus.opacity(0.45) : Theme.tab) : .clear)
+        .overlay(Rectangle().stroke(active && cursor == e.name ? Theme.focus : .clear, lineWidth: 1).padding(1))
         .contentShape(Rectangle())
-        .onTapGesture(count: 2) {
-            selection = []
-            if e.name == ".." { model.up() } else if e.isDir { model.enter(e) } else { model.open(e) }
-        }
-        .simultaneousGesture(TapGesture().onEnded {
+        .gesture(ClickGesture.make { clicks in
             activate()
+            if clicks >= 2 {
+                selection = []; cursor = nil
+                if e.name == ".." { model.up() } else if e.isDir { model.enter(e) } else { model.open(e) }
+                return
+            }
+            cursor = e.name
             guard e.name != ".." else { return }
             if NSEvent.modifierFlags.contains(.command) {
                 if isSel { selection.remove(e.name) } else { selection.insert(e.name) }
             } else { selection = [e.name] }
         })
+    }
+}
+
+/// A click that tolerates the few points a trackpad moves between press and release. SwiftUI's `TapGesture`
+/// cancels on any movement, which lost clicks in the file lists. The handler gets the click count of the
+/// mouse-up (1, then 2 for a double click), so a single click runs before the double click opens the row.
+enum ClickGesture {
+    static let slop: CGFloat = 8
+
+    static func make(_ handler: @escaping (Int) -> Void) -> some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .local).onEnded { g in
+            guard isClick(g.translation) else { return }
+            handler(NSApp.currentEvent?.clickCount ?? 1)
+        }
+    }
+
+    static func isClick(_ translation: CGSize) -> Bool { hypot(translation.width, translation.height) <= slop }
+}
+
+/// A keyboard action in an SCP panel, decoded from a key press (Finder/WindTerm style).
+enum ScpKey: Equatable {
+    case move(step: Int, extend: Bool)   // ↑/↓ (⇧ extends the selection), Page Up/Down, Home/End
+    case open                            // Return: enter a folder, open or download a file
+    case up                              // Backspace: parent folder
+    case toggle                          // Space: toggle the cursor row's selection
+    case switchPanel                     // Tab
+
+    static let page = 20
+
+    init?(_ event: NSEvent) {
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
+        let shift = mods == .shift
+        guard mods.isEmpty || shift || mods == .command else { return nil }
+        switch event.keyCode {
+        case 125: self = mods == .command ? .move(step: .max, extend: false) : .move(step: 1, extend: shift)      // ↓
+        case 126: self = mods == .command ? .move(step: .min, extend: false) : .move(step: -1, extend: shift)     // ↑
+        case 121 where mods.isEmpty: self = .move(step: Self.page, extend: false)                                 // Page Down
+        case 116 where mods.isEmpty: self = .move(step: -Self.page, extend: false)                                // Page Up
+        case 119 where mods.isEmpty: self = .move(step: .max, extend: false)                                       // End
+        case 115 where mods.isEmpty: self = .move(step: .min, extend: false)                                       // Home
+        case 36 where mods.isEmpty, 76 where mods.isEmpty: self = .open                                            // Return, Enter
+        case 51 where mods.isEmpty: self = .up                                                                      // Backspace
+        case 49 where mods.isEmpty: self = .toggle                                                                  // Space
+        case 48 where mods.isEmpty: self = .switchPanel                                                             // Tab
+        default: return nil
+        }
+    }
+
+    /// The row `step` positions away from `current` (clamped to the list); the first row when there is no cursor yet.
+    static func target(in names: [String], from current: String?, step: Int) -> String? {
+        guard !names.isEmpty else { return nil }
+        guard let current, let i = names.firstIndex(of: current) else { return step < 0 ? names.last : names.first }
+        let j = step == .max ? names.count - 1 : step == .min ? 0 : i.addingReportingOverflow(step).partialValue
+        return names[min(max(j, 0), names.count - 1)]
+    }
+}
+
+/// Routes key presses to the SCP view while its tab is visible. A local monitor runs before any view, so no
+/// first responder is needed; text fields (the path line) keep their keys because the monitor skips them.
+struct ScpKeyMonitor: NSViewRepresentable {
+    let enabled: Bool
+    let handler: (NSEvent) -> Bool
+
+    final class Coordinator {
+        var monitor: Any?
+        var enabled = false
+        var handler: (NSEvent) -> Bool = { _ in false }
+        deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        let c = context.coordinator
+        c.enabled = enabled; c.handler = handler
+        c.monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak view] event in
+            guard c.enabled, let window = view?.window, event.window === window,
+                  !(window.firstResponder is NSTextView) else { return event }
+            return c.handler(event) ? nil : event
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.enabled = enabled; context.coordinator.handler = handler
     }
 }

@@ -6,7 +6,7 @@ A native macOS terminal and SSH client written in Swift (SwiftUI + AppKit) on to
 ## Features
 
 - Tabs for local zsh shells, SSH sessions, two-panel SCP transfers and host monitors
-- Session tree with nested groups (`prod>web`), context menus to create sessions and groups, and status dots
+- Session tree with nested groups (`prod>web`), context menus to create, clone and edit sessions and groups, and status dots
   for connected sessions; an **Active** pane lists the open tabs
 - `~/.ssh/config` host aliases work in the address bar and in Open Recent
 - Find in terminal output (⌃F / ⌘F): match case, whole word, regex, "N of M" counter
@@ -14,23 +14,22 @@ A native macOS terminal and SSH client written in Swift (SwiftUI + AppKit) on to
   file permissions. It is a layer over the visible rows (output reaches the emulator unchanged), so large outputs
   are not slowed down
 - GPU (Metal) rendering, switchable in Mode > GPU Rendering
-- Two-panel SCP tab (local ↔ remote) with transfer progress, new folder and delete
+- Two-panel SCP tab (local ↔ remote) with keyboard navigation, transfer progress, new folder and delete
 - Host monitor tab for Linux hosts in the style of btop: CPU graph and per-core meters, memory, disks,
   network rates and a process table, sampled every 2 s over one SSH connection
-- Menu bar, toolbar with address bar, status bar, focus mode and lock screen
+- Menu bar, toolbar with address bar, status bar, focus mode and lock screen; the docks resize by dragging their
+  inner edge
 - Themes and fonts loaded from `~/.maxterm`
 - MCP server (`MaxTerm mcp`) for managing and opening sessions from AI assistants
 - Import and export of the whole configuration (settings, sessions, groups, themes, fonts) as one file
 
 ## Install
 
-Replace `OWNER` with the GitHub account or organization that hosts this repository.
-
 ### Homebrew
 
 ```sh
-brew tap OWNER/maxterm https://github.com/OWNER/maxterm
-brew install --cask OWNER/maxterm/maxterm
+brew tap maxvandl/maxterm https://github.com/maxvandl/maxterm
+brew install --cask maxvandl/maxterm/maxterm
 ```
 
 - Update: `brew upgrade --cask maxterm`
@@ -40,7 +39,7 @@ The cask installs the universal build, which runs on Apple Silicon and Intel Mac
 
 ### DMG
 
-Download a DMG from the [Releases](https://github.com/OWNER/maxterm/releases) page, open it and drag MaxTerm to
+Download a DMG from the [Releases](https://github.com/maxvandl/maxterm/releases) page, open it and drag MaxTerm to
 Applications:
 
 | File | Macs |
@@ -64,7 +63,7 @@ If macOS says the app "is damaged", the download is still quarantined. If you tr
 ### From source
 
 ```sh
-git clone https://github.com/OWNER/maxterm.git && cd maxterm
+git clone https://github.com/maxvandl/maxterm.git && cd maxterm
 make app              # dist/MaxTerm.app for this Mac
 make app-intel        # Intel (x86_64)
 make app-universal    # Apple Silicon + Intel
@@ -76,6 +75,7 @@ cp -R dist/MaxTerm.app /Applications/
 - macOS 13 or later
 - Xcode 26 or later (SwiftTerm needs Swift tools 6.2)
 - SSH and SCP use key or ssh-agent authentication (the SCP and monitor tabs cannot answer password prompts)
+- SCP and monitor connections to one host share an ssh master (`ControlMaster`) kept for 60 s, so file operations skip the handshake
 
 ## Build and run
 
@@ -142,7 +142,7 @@ with mode 0700 and its files with 0600.
 
 | Path | Contents |
 |---|---|
-| `settings.json` | `theme`, `fontSize`, `highlightOutput`, `recentAddresses` |
+| `settings.json` | `theme`, `fontSize`, `highlightOutput`, `gpuRendering`, `recentAddresses`, `leftDockWidth`, `rightDockWidth` |
 | `sessions.json` | saved SSH sessions |
 | `groups.json` | session groups that have no sessions yet |
 | `themes/<name>/` | extra themes (see below) |
@@ -199,6 +199,7 @@ Colors are `#RRGGBB`, `#AARRGGBB` or a basic color name.
 | Lock screen | ⌥⌘L |
 | Zoom in / out | ⌘= / ⌘- |
 | SCP: copy / new folder / delete | F5 / F7 / F8 |
+| SCP: move cursor / extend selection / open / parent / toggle / other panel | ↑↓ / ⇧↑↓ / ↩ / ⌫ / Space / Tab |
 
 ## Security
 

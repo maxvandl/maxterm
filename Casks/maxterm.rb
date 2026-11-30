@@ -4,10 +4,10 @@ cask "maxterm" do
   version "0.1.0"
   sha256 :no_check
 
-  url "https://github.com/OWNER/maxterm/releases/download/v#{version}/MaxTerm-universal.dmg"
+  url "https://github.com/maxvandl/maxterm/releases/download/v#{version}/MaxTerm-universal.dmg"
   name "MaxTerm"
   desc "Terminal and SSH client with SCP and host monitor tabs"
-  homepage "https://github.com/OWNER/maxterm"
+  homepage "https://github.com/maxvandl/maxterm"
 
   livecheck do
     url :url
