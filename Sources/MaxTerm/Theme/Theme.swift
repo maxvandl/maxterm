@@ -73,10 +73,12 @@ struct AppTheme: Identifiable, Equatable {
 
     var muted: NSColor { ColorParse.blend(foreground, chrome, 0.55) }
 
-    static let defaultAnsi: [NSColor] = [
+    // The literal is typed on its own: inferring it through the closure timed out the type checker in CI.
+    private static let defaultAnsiHex: [Int] = [
         0x073642, 0xdc322f, 0x859900, 0xb58900, 0x268bd2, 0xd33682, 0x2aa198, 0xeee8d5,
         0x586e75, 0xff5f5f, 0x87d75f, 0xffd75f, 0x5fafff, 0xff87d7, 0x5fd7d7, 0xfdf6e3,
-    ].map { NSColor(srgbRed: CGFloat($0 >> 16 & 0xff) / 255, green: CGFloat($0 >> 8 & 0xff) / 255,
+    ]
+    static let defaultAnsi: [NSColor] = defaultAnsiHex.map { NSColor(srgbRed: CGFloat($0 >> 16 & 0xff) / 255, green: CGFloat($0 >> 8 & 0xff) / 255,
                     blue: CGFloat($0 & 0xff) / 255, alpha: 1) }
 
     /// Built-in default: graphite chrome and terminal, light gray text.
