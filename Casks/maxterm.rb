@@ -2,7 +2,7 @@
 # `version`, `sha256` and the repository URLs on every tagged release.
 cask "maxterm" do
   version "0.1.0"
-  sha256 :no_check
+  sha256 "3dd5ef26b3331bcf65d1acadefc77fa298d866ab7d08a77cea618941af55758f"
 
   url "https://github.com/maxvandl/maxterm/releases/download/v#{version}/MaxTerm-universal.dmg"
   name "MaxTerm"
