@@ -86,7 +86,8 @@ enum DockPane: String, CaseIterable { case session = "Session", shell = "Shell",
 @MainActor final class SessionStore: ObservableObject {
     @Published var sessions: [Session] = []
     @Published var selection: Session.ID? {
-        didSet { if selection != oldValue { focusTerminal() } }
+        // Also when the tab is already selected: clicking it is how the keyboard gets back from the sidebar filter.
+        didSet { focusTerminal() }
     }
     @Published var hosts: [SSHHost] = SSHConfig.load()
     @Published var showLeftDock = true
