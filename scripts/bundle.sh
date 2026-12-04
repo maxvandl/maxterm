@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Builds dist/MaxTerm.app: release binary, AppIcon.icns, Packaging/Info.plist, SwiftPM resource bundles,
 # ad-hoc signature with the hardened runtime.
-# Usage: [ARCH=arm64|x86_64|intel|universal] scripts/bundle.sh   (default: this Mac's architecture)
+# Usage: [ARCH=arm64|x86_64|intel|universal] [SIGN_IDENTITY=…] scripts/bundle.sh   (default: this Mac's architecture)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -54,5 +54,9 @@ VERSION="${VERSION:-0.1.0}"
 sed "s/\$(VERSION)/$VERSION/" Packaging/Info.plist > "$APP/Contents/Info.plist"
 
 # Hardened runtime: ignores DYLD_* injection and enforces library validation (no entitlements needed).
-codesign --force --deep --options runtime --sign - "$APP"
+# SIGN_IDENTITY names a "Developer ID Application: …" certificate for a build Apple can notarize, which also
+# needs a secure timestamp; without it the signature is ad-hoc.
+SIGN="${SIGN_IDENTITY:--}"
+TIMESTAMP=(); [[ "$SIGN" == - ]] || TIMESTAMP=(--timestamp)
+codesign --force --deep --options runtime "${TIMESTAMP[@]}" --sign "$SIGN" "$APP"
 echo "built $APP ($(lipo -archs "$APP/Contents/MacOS/MaxTerm"))"
