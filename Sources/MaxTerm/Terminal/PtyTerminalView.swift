@@ -96,6 +96,13 @@ final class PtyTerminalView: TerminalView, TerminalViewDelegate, LocalProcessDel
         didSet { if wantsMetal != oldValue { applyRenderer() } }
     }
 
+    /// A click takes the keyboard. AppKit would do it for the view under the pointer, but with Metal that is
+    /// SwiftTerm's layer view, which refuses the keyboard, so it stayed with the sidebar filter or the address bar.
+    override func mouseDown(with event: NSEvent) {
+        if window?.firstResponder !== self { window?.makeFirstResponder(self) }
+        super.mouseDown(with: event)
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         applyRenderer()
