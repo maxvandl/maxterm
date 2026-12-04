@@ -40,7 +40,7 @@ jobs:
           /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' dist/MaxTerm.app/Contents/Info.plist
           lipo -archs dist/MaxTerm.app/Contents/MacOS/MaxTerm
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dmg-${{ matrix.arch }}
           path: dist/MaxTerm-${{ matrix.arch }}.dmg
