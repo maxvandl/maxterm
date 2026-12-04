@@ -18,5 +18,10 @@ cask "maxterm" do
 
   app "MaxTerm.app"
 
+  # The build is signed ad-hoc and not notarized, so Gatekeeper refuses a quarantined copy outright.
+  postflight do
+    system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{appdir}/MaxTerm.app"]
+  end
+
   zap trash: "~/.maxterm"
 end

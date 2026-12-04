@@ -52,7 +52,8 @@ Applications:
 
 ### First launch
 
-Release builds are signed ad-hoc and not notarized, so macOS blocks the first launch. Either:
+Release builds are signed ad-hoc and not notarized, so macOS blocks the first launch of a downloaded DMG (the
+Homebrew cask clears the quarantine flag itself). Either:
 
 - right-click MaxTerm in Applications → **Open** → **Open**, or
 - open **System Settings → Privacy & Security** and click **Open Anyway** next to the MaxTerm message.
