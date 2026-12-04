@@ -14,12 +14,26 @@ case "$ARCH" in
   *) echo "unknown ARCH '$ARCH' (use arm64, x86_64, intel or universal)" >&2; exit 1 ;;
 esac
 
-swift build -c release "${ARCH_FLAGS[@]}"
-BIN="$(swift build -c release "${ARCH_FLAGS[@]}" --show-bin-path)"
 APP=dist/MaxTerm.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN/MaxTerm" "$APP/Contents/MacOS/MaxTerm"
+if [[ "$ARCH" == universal ]]; then
+  # One build per architecture, joined with lipo: `swift build` with two --arch flags switches to the
+  # Xcode build system, which cannot resolve SwiftTerm's build plugin.
+  # Each binary is copied aside because some toolchains build every architecture into the same folder.
+  THIN="$(mktemp -d)"
+  for a in arm64 x86_64; do
+    swift build -c release --arch $a
+    BIN="$(swift build -c release --arch $a --show-bin-path)"
+    cp "$BIN/MaxTerm" "$THIN/$a"
+  done
+  lipo -create "$THIN/arm64" "$THIN/x86_64" -output "$APP/Contents/MacOS/MaxTerm"
+  rm -rf "$THIN"
+else
+  swift build -c release "${ARCH_FLAGS[@]}"
+  BIN="$(swift build -c release "${ARCH_FLAGS[@]}" --show-bin-path)"
+  cp "$BIN/MaxTerm" "$APP/Contents/MacOS/MaxTerm"
+fi
 # SwiftPM resource bundles (ours and dependencies') are looked up in Contents/Resources.
 for b in "$BIN"/*.bundle(N); do cp -R "$b" "$APP/Contents/Resources/"; done
 

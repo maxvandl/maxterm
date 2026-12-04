@@ -82,6 +82,7 @@ struct RightDock: View {
 
 /// Plain filter line edit with a bottom rule, as in the Session pane screenshot.
 struct FilterField: View {
+    @EnvironmentObject var store: SessionStore
     @Binding var text: String
     var focusTick = 0
     @FocusState private var focused: Bool
@@ -94,6 +95,7 @@ struct FilterField: View {
             .overlay(alignment: .bottom) { Rectangle().fill(focused ? Theme.focus : Theme.border).frame(height: 1) }
             .padding(.horizontal, 6)
             .onChange(of: focusTick) { _ in focused = true }
+            .onExitCommand { store.focusTerminal() }      // Esc hands the keyboard back to the terminal
     }
 }
 
