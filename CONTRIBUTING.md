@@ -2,7 +2,8 @@
 
 ## Workflow
 
-1. `make build` and `make test` must pass; CI runs the same on macOS with Xcode 26.
+1. `make build` and `make test` must pass. Nothing builds on push or pull request: the Release workflow runs
+   the tests on macOS with Xcode 26 only when a tag is pushed, so run them locally before you push.
 2. Put new code in the folder of its feature (see the layout in the README) and its tests in the matching
    `Tests/MaxTermTests/<Area>Tests.swift`. Test classes inherit from `MaxTermTestCase`, which points
    `MAXTERM_HOME` at a temporary folder so tests never touch `~/.maxterm`.

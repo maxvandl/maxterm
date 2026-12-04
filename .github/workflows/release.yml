@@ -39,6 +39,8 @@ jobs:
           make dmg ARCH=${{ matrix.arch }}
           /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' dist/MaxTerm.app/Contents/Info.plist
           lipo -archs dist/MaxTerm.app/Contents/MacOS/MaxTerm
+          codesign --verify --deep --strict dist/MaxTerm.app
+          hdiutil verify dist/MaxTerm-${{ matrix.arch }}.dmg
 
       - uses: actions/upload-artifact@v7
         with:

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 MaxTerm is a native macOS terminal and SSH client: SwiftUI + AppKit, built with SwiftPM on top of SwiftTerm.
 It targets macOS 13+. It needs Xcode 26 or later, because SwiftTerm requires Swift tools 6.2 (`Package.swift`
-itself still declares tools 5.9; the requirement comes from the dependency). CI runs on `macos-26`.
+itself still declares tools 5.9; the requirement comes from the dependency). The Release workflow runs on `macos-26`.
 
 ## Commands
 
@@ -88,8 +88,9 @@ Code lives in the folder of its feature (`Sources/MaxTerm/<Area>/`) and its test
   - Links open only for `http`, `https` and `mailto`.
   - Only local shells may retitle their tab.
   - Lock Screen blocks input and menu actions.
-- **CI.** `.github/workflows/ci.yml` runs `make build`, `make test` and packages all three architectures on every
-  push and PR; `secrets.yml` runs gitleaks over the whole history, so a leaked secret in any commit fails it.
+- **CI.** There is no build on push or PR: tests and packaging run only in the Release workflow, on a tag. Run
+  `make test` locally before pushing. `secrets.yml` runs gitleaks over the whole history on every push and PR, so
+  a leaked secret in any commit fails it.
 - **Releases.** The version comes from the latest `v*` git tag, or set it with `VERSION=1.2.3 make dmg`.
   - Pushing a tag runs `.github/workflows/release.yml`. It builds the DMGs and updates `Casks/maxterm.rb` through `scripts/update-cask.sh`.
 - **Documentation.** User-facing features are documented in `README.md`: features, configuration, MCP tools, shortcuts. Update it together with the code.

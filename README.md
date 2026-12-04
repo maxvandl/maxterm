@@ -95,8 +95,8 @@ Push a tag such as `v1.2.0`. The Release workflow tests the code, builds DMGs fo
 publishes them with `SHA256SUMS.txt`, and updates `Casks/maxterm.rb` with the new version and checksum.
 To distribute outside Homebrew without Gatekeeper prompts, sign with a Developer ID certificate and notarize.
 
-CI (`.github/workflows/ci.yml`) builds, tests and packages every push and pull request; `secrets.yml` runs
-gitleaks; Dependabot keeps actions and Swift dependencies current.
+Nothing is built on a plain push or a pull request: only a tag runs the tests and the builds. `secrets.yml` runs
+gitleaks on every push and pull request; Dependabot keeps actions and Swift dependencies current.
 
 ## MCP server
 
@@ -227,7 +227,7 @@ Tests/MaxTermTests/   one test file per area; tests use a temporary MAXTERM_HOME
 Packaging/            Info.plist for the app bundle
 Casks/                Homebrew cask (updated by the release workflow)
 scripts/              bundle.sh, dmg.sh, make-icon.swift, update-cask.sh
-.github/              CI, release and secret-scan workflows, Dependabot
+.github/              Release and secret-scan workflows, Dependabot
 ```
 
 Terminal throughput (300k lines through a real pty): `MAXTERM_BENCH=1 swift test -c release --filter TerminalBenchmark`.
