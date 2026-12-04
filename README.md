@@ -91,11 +91,12 @@ make dmg-intel        # shortcut for ARCH=x86_64; also app-intel, app-universal,
 
 ## Releases
 
-Push a tag such as `v1.2.0`. The Release workflow tests the code, builds DMGs for arm64, x86_64 and universal in one job,
-publishes them with `SHA256SUMS.txt`, and updates `Casks/maxterm.rb` with the new version and checksum.
+`VERSION=1.2.3 make release` on a clean, pushed `main` runs the tests, builds DMGs for arm64, x86_64 and universal,
+tags `v1.2.3`, publishes them with `SHA256SUMS.txt` as a GitHub Release, and updates `Casks/maxterm.rb` with the new
+version and checksum. The Release workflow does the same on GitHub for an existing tag when started by hand.
 To distribute outside Homebrew without Gatekeeper prompts, sign with a Developer ID certificate and notarize.
 
-Nothing is built on a plain push or a pull request: only a tag runs the tests and the builds. `secrets.yml` runs
+Nothing is built on GitHub on a push, a pull request or a tag. `secrets.yml` runs
 gitleaks on every push and pull request; Dependabot keeps actions and Swift dependencies current.
 
 ## MCP server
@@ -225,7 +226,7 @@ Sources/MaxTerm/
   Resources/  app icon
 Tests/MaxTermTests/   one test file per area; tests use a temporary MAXTERM_HOME
 Packaging/            Info.plist for the app bundle
-Casks/                Homebrew cask (updated by the release workflow)
+Casks/                Homebrew cask (updated by `make release`)
 scripts/              bundle.sh, dmg.sh, make-icon.swift, update-cask.sh
 .github/              Release and secret-scan workflows, Dependabot
 ```

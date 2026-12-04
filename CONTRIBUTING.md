@@ -2,8 +2,8 @@
 
 ## Workflow
 
-1. `make build` and `make test` must pass. Nothing builds on push or pull request: the Release workflow runs
-   the tests on macOS with Xcode 26 only when a tag is pushed, so run them locally before you push.
+1. `make build` and `make test` must pass. Nothing builds on GitHub on push or pull request, so run
+   them locally before you push; `make release` runs the tests again before it publishes.
 2. Put new code in the folder of its feature (see the layout in the README) and its tests in the matching
    `Tests/MaxTermTests/<Area>Tests.swift`. Test classes inherit from `MaxTermTestCase`, which points
    `MAXTERM_HOME` at a temporary folder so tests never touch `~/.maxterm`.
@@ -22,3 +22,5 @@
 ## Releases
 
 `make dmg` builds `dist/MaxTerm.dmg`. The version comes from the latest `v*` git tag (or `VERSION=1.2.3 make dmg`).
+`VERSION=1.2.3 make release` publishes a release from a clean `main` that matches `origin/main`.
+`VERSION=1.2.3 make release` publishes a release from a clean `main` that matches `origin/main`.

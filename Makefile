@@ -2,7 +2,7 @@
 # ARCH selects the app/dmg architecture: arm64, x86_64 (or intel), universal; empty = this Mac's.
 ARCH ?=
 
-.PHONY: help build test run app dmg app-intel dmg-intel app-universal dmg-universal icon clean
+.PHONY: help build test run app dmg app-intel dmg-intel app-universal dmg-universal release icon clean
 
 help:            ## List the targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -34,6 +34,9 @@ app-universal:   ## Build dist/MaxTerm.app for Intel and Apple Silicon
 
 dmg-universal:   ## Build dist/MaxTerm-universal.dmg for Intel and Apple Silicon
 	ARCH=universal scripts/dmg.sh
+
+release:         ## Test, build the DMGs, tag, publish the GitHub Release, update the cask: VERSION=1.2.3 make release
+	scripts/release.sh $(VERSION)
 
 icon:            ## Re-render Sources/MaxTerm/Resources/AppIcon.png
 	swift scripts/make-icon.swift Sources/MaxTerm/Resources/AppIcon.png

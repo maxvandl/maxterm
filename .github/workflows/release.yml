@@ -1,9 +1,9 @@
 name: Release
 
-# Push a tag like v1.2.0 to publish a GitHub Release with DMGs for Apple Silicon, Intel and universal.
+# Fallback for `make release` (scripts/release.sh), which builds and publishes from a Mac in a few minutes.
+# Run it by hand for an existing tag; it does not start on a tag push, or it would rebuild and replace the
+# DMGs that `make release` has just published.
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
     inputs:
       tag:
@@ -28,6 +28,18 @@ jobs:
         with:
           ref: ${{ env.TAG }}
           fetch-depth: 0
+
+      # Compiled dependencies (SwiftTerm is most of the build) survive between runs. The key changes with the
+      # dependency versions and with the toolchain, whose modules are not compatible across versions.
+      - name: Toolchain
+        id: swift
+        run: echo "id=$(swift --version 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the build
+        uses: actions/cache@v6
+        with:
+          path: .build
+          key: build-${{ runner.os }}-${{ steps.swift.outputs.id }}-${{ hashFiles('Package.resolved') }}
 
       - name: Test
         run: make test
