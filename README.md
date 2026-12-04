@@ -91,7 +91,7 @@ make dmg-intel        # shortcut for ARCH=x86_64; also app-intel, app-universal,
 
 ## Releases
 
-Push a tag such as `v1.2.0`. The Release workflow tests the code, builds DMGs for arm64, x86_64 and universal,
+Push a tag such as `v1.2.0`. The Release workflow tests the code, builds DMGs for arm64, x86_64 and universal in one job,
 publishes them with `SHA256SUMS.txt`, and updates `Casks/maxterm.rb` with the new version and checksum.
 To distribute outside Homebrew without Gatekeeper prompts, sign with a Developer ID certificate and notarize.
 

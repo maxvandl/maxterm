@@ -15,12 +15,12 @@ permissions:
 
 jobs:
   build:
-    name: Build (${{ matrix.arch }})
+    # One job for all three DMGs. A matrix of three macOS jobs is parallel only on paper: GitHub hands this
+    # repository's macOS runners out one or two at a time, so the jobs queued behind each other. Here the
+    # universal build reuses the two per-architecture builds made just before it.
+    name: Build
     runs-on: macos-26
-    timeout-minutes: 40
-    strategy:
-      matrix:
-        arch: [arm64, x86_64, universal]
+    timeout-minutes: 60
     env:
       TAG: ${{ github.event.inputs.tag || github.ref_name }}
     steps:
@@ -30,22 +30,33 @@ jobs:
           fetch-depth: 0
 
       - name: Test
-        if: matrix.arch == 'arm64'
         run: make test
 
-      - name: Build DMG
+      - name: Build DMGs
         run: |
           export VERSION="${TAG#v}"
-          make dmg ARCH=${{ matrix.arch }}
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' dist/MaxTerm.app/Contents/Info.plist
-          lipo -archs dist/MaxTerm.app/Contents/MacOS/MaxTerm
-          codesign --verify --deep --strict dist/MaxTerm.app
-          hdiutil verify dist/MaxTerm-${{ matrix.arch }}.dmg
+          for arch in arm64 x86_64 universal; do
+            make dmg ARCH=$arch
+            /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' dist/MaxTerm.app/Contents/Info.plist
+            lipo -archs dist/MaxTerm.app/Contents/MacOS/MaxTerm
+            codesign --verify --deep --strict dist/MaxTerm.app
+            hdiutil verify dist/MaxTerm-$arch.dmg
+          done
 
       - uses: actions/upload-artifact@v7
         with:
-          name: dmg-${{ matrix.arch }}
-          path: dist/MaxTerm-${{ matrix.arch }}.dmg
+          name: dmg-arm64
+          path: dist/MaxTerm-arm64.dmg
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dmg-x86_64
+          path: dist/MaxTerm-x86_64.dmg
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dmg-universal
+          path: dist/MaxTerm-universal.dmg
 
   publish:
     name: Publish release
